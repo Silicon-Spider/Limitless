@@ -32,9 +32,7 @@ which:
 | inconclusive | 2 | `--max-games` was reached first. Neither of the above. |
 | void | 3 | An engine crashed, played an illegal move or kept losing on time. The numbers mean nothing until that is fixed. |
 | | 4 | The command itself was wrong. |
-
-A run can be interrupted at any time with Ctrl-C and continued with the same
-command plus `--resume --out <folder>`.
+| interrupted | 130 | Somebody pressed Ctrl-C. Continue with the same command plus `--resume --out <folder>`. |
 
 ## Engines
 
@@ -123,12 +121,15 @@ but do not notice that a change costs speed.
 `--variants core` (the default) plays a mix of 12 variants, `wide` 16, `all` every
 variant that is supported; a list of names works as well. Every block of the
 schedule contains each variant equally often in random order, so the mix is
-balanced at any moment.
+balanced at any moment. Pairs are also *counted* in the order of the schedule, not
+in the order in which they finish, because short games are not typical games.
 
 Openings come from a book, a text file with one opening per line. Which opening is
 played when, and who begins, follows from the seed (`--seed`) and the number of
 the pair alone. So a test can be repeated exactly, split over machines and
-continued after an interruption.
+continued after an interruption. With node or depth limits an opening is never used
+twice, since that would only repeat the same games; such a run ends when the book
+is used up.
 
 `books/standard.txt` contains 250 openings for each of 16 variants. A book that has
 been used in tests must not be changed; make a new one instead:
@@ -144,9 +145,11 @@ infinitechess.org would. To save time it also ends games that are decided, but
 only if *both* engines have agreed about that for several moves: a change that
 merely makes the engine more optimistic must not award itself wins.
 
-A time loss counts as a loss. A crash or an illegal move ruins the pair, and with
-it the test: an engine with a bug that strikes once in a thousand games would
-otherwise look a little weaker instead of broken.
+A time loss counts as a loss, and more than one in a hundred games makes the test
+void. A crash or an illegal move ruins the pair, and with it the test: an engine
+with a bug that strikes once in a thousand games would otherwise look a little
+weaker instead of broken. The same goes for an engine that twice does not answer at
+all.
 
 The report ends with a table per variant. With a dozen variants, one of them
 looks bad nearly every time. The last line says whether they differ by more than
@@ -154,18 +157,27 @@ chance.
 
 ## Splitting a test over several machines
 
-`--shard 3/20` plays every twentieth pair, starting with the third. Shards of one
-test use the same seed, book and settings, and are put together with
+`--shard 3/20` plays every twentieth pair, starting with the third. All shards of a
+test use the same seed, book and settings, and each plays a fixed number of games
+(`--max-games`). They are put together with
 
 ```bash
 ./target/release/lab merge runs/shard-*
 ```
 
+A shard has no verdict of its own: if it stopped when its own results looked clear,
+it would leave gaps that depend on the results. `merge` goes through all pairs in
+the order of the schedule and finds the verdict that a single machine would have
+found. To extend a test, play more shards with `--from <pair>`, where the pairs
+before that number have been played already.
+
 `--scale-to-nps 300000` stretches the time control on slow machines and shortens
 it on fast ones, so that all of them search equally deep.
 
 The workflow *SPRT* (`.github/workflows/sprt.yml`) does all this on GitHub's
-runners; start it from the Actions tab.
+runners; start it from the Actions tab. In a private repository runner minutes are
+limited and billed, and a test with the default settings takes 600 to 1,100 of them
+(6,400 to 10,500 games of 12 seconds, two at a time on each machine).
 
 ## Tuning
 
