@@ -2,12 +2,18 @@
 //!
 //! On a board without edges a lone king is hard to catch: king and queen, or
 //! king and rook, cannot do it. infinitechess.org ends a game as soon as a
-//! capture or promotion leads to material from a fixed list, so the engine has
-//! to know that list exactly. It is stored here as *maximal* drawn sets: a
-//! position is drawn if its material fits inside one of them.
+//! capture or promotion leaves too little material, so the engine has to agree
+//! with it exactly.
 //!
-//! In the tables, bishops are given as (number on one square colour, number on
-//! the other); it does not matter which colour is which.
+//! What counts as too little was found out by asking: the website's rules code
+//! gave its verdict on six million positions, and the tables below are the
+//! shortest description of the answers. They contain the *maximal* drawn sets; a
+//! position is drawn if its material fits inside one of them. (Taking a piece
+//! away from a drawn set never ends the draw.) Kinds that are not mentioned
+//! never occur in a drawn position, except for obstacles, which do not matter.
+//!
+//! Some of the verdicts are odd. On an open board two bishops of one colour
+//! against a knight are not a draw, while two of different colours are.
 
 use crate::piece::{Color, Kind};
 use crate::position::Position;
@@ -15,11 +21,12 @@ use crate::rules::Wins;
 
 const MANY: u8 = u8::MAX;
 
-/// Upper limits for the pieces of one side, kings not included.
+/// Upper limits for the pieces of one side, kings not included. Bishops are
+/// given as numbers on one square colour and on the other; which is which does
+/// not matter.
 #[derive(Clone, Copy)]
 struct Limit {
     pieces: &'static [(Kind, u8)],
-    /// Bishops on one square colour and on the other.
     bishops: (u8, u8),
 }
 
@@ -41,74 +48,99 @@ use Kind::{
 
 const NOTHING: Limit = only(&[]);
 
-/// Unbounded board, each side has at most one king.
-const KINGS: &[(Limit, Limit)] = &[
-    (only(&[(Q, 1)]), only(&[(Q, 1)])),
-    (only(&[(Q, 1)]), only(&[(R, 1)])),
-    (only(&[(Q, 1)]), with((1, 0), &[(N, 1)])),
-    (only(&[(Q, 1)]), with((1, 1), &[])),
-    (only(&[(Q, 1)]), only(&[(N, 2)])),
-    (only(&[(Q, 1)]), only(&[(P, 1)])),
-    (with((1, 0), &[(R, 1)]), only(&[(N, 1)])),
-    (only(&[(R, 1), (N, 1)]), only(&[(N, 1)])),
-    (only(&[(R, 1)]), only(&[(R, 1)])),
-    (only(&[(R, 1)]), with((1, 1), &[])),
-    (only(&[(R, 1)]), with((1, 0), &[(N, 1)])),
-    (only(&[(R, 1)]), only(&[(N, 2)])),
-    (only(&[(R, 1)]), only(&[(P, 1)])),
-    (only(&[(CH, 1)]), NOTHING),
-    (with((1, 0), &[(AR, 1)]), NOTHING),
-    (only(&[(AR, 1), (N, 1)]), NOTHING),
-    (only(&[(NR, 2)]), NOTHING),
-    (only(&[(HA, 2)]), NOTHING),
-    (only(&[(GU, 1)]), NOTHING),
-    (with((MANY, 1), &[]), NOTHING),
-    (with((MANY, 0), &[(N, 1)]), NOTHING),
-    (with((MANY, 0), &[]), only(&[(P, 1)])),
-    (with((1, 1), &[(N, 1)]), NOTHING),
-    (with((1, 1), &[]), with((1, 0), &[])),
-    (with((1, 1), &[]), only(&[(N, 1)])),
-    (with((1, 1), &[]), only(&[(P, 1)])),
-    (with((1, 0), &[(N, 2)]), NOTHING),
-    (with((1, 0), &[(N, 1)]), with((1, 0), &[])),
-    (with((1, 0), &[(N, 1)]), only(&[(N, 1)])),
-    (with((1, 0), &[(N, 1)]), only(&[(P, 1)])),
-    (with((1, 0), &[]), only(&[(N, 2)])),
-    (only(&[(N, 3)]), NOTHING),
-    (only(&[(N, 2)]), only(&[(N, 1)])),
-    (only(&[(N, 2)]), only(&[(P, 1)])),
-    (only(&[(P, 3)]), only(&[(P, 1)])),
-    (with((1, 0), &[(HA, 1)]), NOTHING),
-    (only(&[(HU, 2)]), only(&[(HU, 1)])),
+/// Open board, each side has one king or no royal at all: what one side may have
+/// against what the other has.
+const DRAWN_PAIRS: &[(Limit, &[Limit])] = &[
+    // One piece.
+    (only(&[(GU, 1)]), &[NOTHING]),
+    (only(&[(CH, 1)]), &[NOTHING]),
+    (only(&[(R, 1)]), &[only(&[(P, 1)]), only(&[(R, 1)])]),
+    (
+        only(&[(Q, 1)]),
+        &[
+            only(&[(P, 1)]),
+            only(&[(R, 1)]),
+            only(&[(Q, 1)]),
+            only(&[(N, 2)]),
+            with((1, 0), &[(N, 1)]),
+            with((1, 1), &[]),
+        ],
+    ),
+    // Two pieces.
+    (
+        only(&[(N, 2)]),
+        &[
+            only(&[(P, 1)]),
+            only(&[(N, 1)]),
+            only(&[(R, 1)]),
+            with((1, 0), &[]),
+        ],
+    ),
+    (
+        with((1, 0), &[(N, 1)]),
+        &[
+            only(&[(P, 1)]),
+            only(&[(N, 1)]),
+            only(&[(R, 1)]),
+            with((1, 0), &[]),
+        ],
+    ),
+    (
+        with((1, 1), &[]),
+        &[
+            only(&[(P, 1)]),
+            only(&[(N, 1)]),
+            only(&[(R, 1)]),
+            with((1, 0), &[]),
+        ],
+    ),
+    (only(&[(N, 1), (R, 1)]), &[only(&[(N, 1)])]),
+    (with((1, 0), &[(R, 1)]), &[only(&[(N, 1)])]),
+    (only(&[(AR, 1), (N, 1)]), &[NOTHING]),
+    (with((1, 0), &[(AR, 1)]), &[NOTHING]),
+    (with((1, 0), &[(HA, 1)]), &[NOTHING]),
+    (only(&[(HA, 2)]), &[NOTHING]),
+    (only(&[(NR, 2)]), &[NOTHING]),
+    (only(&[(HU, 2)]), &[only(&[(HU, 1)])]),
+    // Three pieces.
+    (only(&[(P, 3)]), &[only(&[(P, 1)])]),
+    (only(&[(N, 3)]), &[NOTHING]),
+    (with((1, 0), &[(N, 2)]), &[NOTHING]),
+    (with((1, 1), &[(N, 1)]), &[NOTHING]),
+    // Any number of bishops on one colour.
+    (with((MANY, 0), &[]), &[only(&[(P, 1)])]),
+    (with((MANY, 0), &[(N, 1)]), &[NOTHING]),
+    (with((MANY, 1), &[]), &[NOTHING]),
 ];
 
-/// Unbounded board, the stronger side has no royal and faces a bare king.
-const NO_KING: &[Limit] = &[
-    only(&[(Q, 1), (R, 1)]),
-    only(&[(Q, 1), (N, 1)]),
-    with((1, 0), &[(Q, 1)]),
-    only(&[(Q, 1), (P, 1)]),
-    with((1, 0), &[(R, 2)]),
-    only(&[(R, 2), (N, 1)]),
-    only(&[(R, 2), (P, 1)]),
-    with((1, 0), &[(R, 1), (N, 1)]),
-    only(&[(R, 1), (N, 2)]),
-    only(&[(R, 1), (N, 1), (P, 1)]),
-    with((MANY, 0), &[(N, 2)]),
-    with((2, 2), &[]),
-    with((2, 1), &[(N, 1)]),
-    with((1, 1), &[(N, 2)]),
-    only(&[(N, 4)]),
-    only(&[(P, 6)]),
+/// Open board: what a side without any royal may have besides, against nothing
+/// but perhaps a king. It is harder to mate without a king's help.
+const DRAWN_WITHOUT_KING: &[Limit] = &[
     only(&[(AM, 1)]),
-    only(&[(CH, 1), (R, 1)]),
+    only(&[(P, 1), (Q, 1)]),
+    only(&[(N, 1), (Q, 1)]),
+    with((1, 0), &[(Q, 1)]),
+    only(&[(Q, 1), (R, 1)]),
     only(&[(CH, 1), (N, 1)]),
+    only(&[(CH, 1), (R, 1)]),
     only(&[(AR, 2)]),
+    only(&[(AR, 1), (N, 2)]),
     with((2, 0), &[(AR, 1)]),
     with((1, 1), &[(AR, 1)]),
-    only(&[(AR, 1), (N, 2)]),
+    only(&[(N, 1), (P, 1), (R, 1)]),
+    only(&[(N, 2), (R, 1)]),
+    only(&[(N, 1), (R, 2)]),
+    only(&[(P, 1), (R, 2)]),
+    with((1, 0), &[(N, 1), (R, 1)]),
+    with((1, 0), &[(R, 2)]),
     only(&[(NR, 3)]),
     only(&[(HU, 4)]),
+    only(&[(N, 4)]),
+    only(&[(P, 6)]),
+    with((1, 1), &[(N, 2)]),
+    with((2, 1), &[(N, 1)]),
+    with((2, 2), &[]),
+    with((MANY, 0), &[(N, 2)]),
 ];
 
 /// Above this many pieces nothing is ever declared drawn.
@@ -138,9 +170,21 @@ impl Army {
         self.count[kind.index()]
     }
 
-    /// Only pieces of the given kinds.
-    fn consists_of(&self, kinds: &[Kind]) -> bool {
-        kinds.iter().map(|&k| self.has(k)).sum::<u8>() == self.total
+    /// Nothing but kings and royal centaurs.
+    fn is_bare(&self) -> bool {
+        self.has(Kind::King) + self.has(Kind::RoyalCentaur) == self.total
+    }
+
+    fn is_just(&self, kind: Kind) -> bool {
+        self.total == 1 && self.has(kind) == 1
+    }
+
+    /// The number of kings, if that is none or one and there are no other
+    /// royals.
+    fn single_king(&self) -> Option<u8> {
+        let kings = self.has(Kind::King);
+        let others = self.has(Kind::RoyalCentaur) + self.has(Kind::RoyalQueen);
+        (kings <= 1 && others == 0).then_some(kings)
     }
 
     /// Whether everything except `kings` royal kings fits into the limit.
@@ -163,55 +207,37 @@ impl Army {
 }
 
 fn drawn_on_open_board(white: &Army, black: &Army) -> bool {
-    const ROYAL_WALKERS: [Kind; 2] = [Kind::King, Kind::RoyalCentaur];
-    if white.consists_of(&ROYAL_WALKERS) && black.consists_of(&ROYAL_WALKERS) {
+    if white.is_bare() && black.is_bare() {
         return true;
     }
-    for (strong, weak) in [(white, black), (black, white)] {
-        let (sk, wk) = (strong.has(Kind::King), weak.has(Kind::King));
-        if sk <= 1
-            && wk <= 1
-            && KINGS
-                .iter()
-                .any(|(s, w)| strong.fits(s, sk) && weak.fits(w, wk))
-        {
-            return true;
-        }
-        if sk == 0 && wk == 1 && weak.total == 1 && NO_KING.iter().any(|s| strong.fits(s, 0)) {
-            return true;
-        }
-        if strong.total == 1
-            && strong.has(Kind::Amazon) == 1
-            && weak.total == 1
-            && weak.has(Kind::RoyalCentaur) == 1
-        {
-            return true;
-        }
-    }
-    false
+    [(white, black), (black, white)].into_iter().any(|(a, b)| {
+        let (Some(ka), Some(kb)) = (a.single_king(), b.single_king()) else {
+            // Exactly one other case is drawn.
+            return a.is_just(Kind::Amazon) && b.is_just(Kind::RoyalCentaur);
+        };
+        DRAWN_PAIRS
+            .iter()
+            .any(|(x, ys)| a.fits(x, ka) && ys.iter().any(|y| b.fits(y, kb)))
+            || ka == 0 && b.fits(&NOTHING, kb) && DRAWN_WITHOUT_KING.iter().any(|x| a.fits(x, 0))
+    })
 }
 
+/// With an edge to help, only a single knight and bishops that all stand on one
+/// colour are too little.
 fn drawn_near_border(white: &Army, black: &Army) -> bool {
-    const ROYAL_WALKERS: [Kind; 2] = [Kind::King, Kind::RoyalCentaur];
-    if white.consists_of(&ROYAL_WALKERS) && black.consists_of(&ROYAL_WALKERS) {
+    if white.is_bare() && black.is_bare() {
         return true;
     }
-    let (wk, bk) = (white.has(Kind::King), black.has(Kind::King));
-    if wk > 1 || bk > 1 {
+    let (Some(kw), Some(kb)) = (white.single_king(), black.single_king()) else {
         return false;
-    }
-    let bishops = [
-        white.bishops[0] + black.bishops[0],
-        white.bishops[1] + black.bishops[1],
-    ];
-    let only_bishops = white.bishops[0] + white.bishops[1] + wk == white.total
-        && black.bishops[0] + black.bishops[1] + bk == black.total;
-    if only_bishops && (bishops[0] == 0 || bishops[1] == 0) {
-        return true;
-    }
-    let single_knight =
-        |a: &Army, k: u8| a.has(Kind::Knight) <= 1 && a.has(Kind::Knight) + k == a.total;
-    single_knight(white, wk) && black.total == bk || single_knight(black, bk) && white.total == wk
+    };
+    let one_colour = with((MANY, 0), &[]);
+    let knight = only(&[(N, 1)]);
+    white.fits(&knight, kw) && black.fits(&NOTHING, kb)
+        || white.fits(&NOTHING, kw) && black.fits(&knight, kb)
+        || white.fits(&one_colour, kw)
+            && black.fits(&one_colour, kb)
+            && (0..2).any(|shade| white.bishops[shade] + black.bishops[shade] == 0)
 }
 
 impl Position {

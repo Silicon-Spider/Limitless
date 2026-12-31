@@ -2,9 +2,8 @@
 //!
 //! The evaluation is a sum of `weight x feature count` terms, each with one
 //! value for the middlegame and one for the endgame. All weights live in one
-//! struct, so the Texel tuner can treat them as a flat vector and knows each by
-//! name. In a normal build they are compile-time constants; with the `tune`
-//! feature they can be changed through engine options.
+//! struct, so the tuner (`lab texel`) can treat them as a flat vector and knows
+//! each by name.
 
 use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 

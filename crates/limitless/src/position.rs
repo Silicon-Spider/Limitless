@@ -545,11 +545,6 @@ impl Position {
         self.undo.last().map(|u| u.mv)
     }
 
-    /// Where the piece that made the last move came from.
-    pub fn last_origin(&self) -> Option<Square> {
-        self.undo.last().map(|u| u.saved.at)
-    }
-
     /// The centre of the initial position, from which hashing measures squares.
     #[inline(always)]
     pub fn origin(&self) -> Square {

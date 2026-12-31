@@ -257,3 +257,13 @@ fn a_forced_move_is_played_at_once() {
     assert_eq!(best, "1,1>1,2");
     assert!(begin.elapsed().as_secs() < 10);
 }
+
+/// Taking the rook is mate, although what remains would be a draw otherwise.
+#[test]
+fn mate_comes_before_insufficient_material() {
+    for d in [1, 2, 4, 6] {
+        let (best, v) = solve("w Q-6,-7|R-1,0|k0,0|r1,0", &depth(d));
+        assert_eq!(best, "-6,-7>1,0", "depth {d}");
+        assert_eq!(v.report.mate_in(), Some(1));
+    }
+}

@@ -156,11 +156,12 @@ impl Search<'_> {
         if pos.has_just_won().is_some() {
             return Some(ply as i32 - MATE);
         }
-        if pos.is_repetition(ply) || pos.is_dead_draw() {
+        if pos.is_repetition(ply) {
             return Some(self.draw_score());
         }
-        if pos.is_move_rule_draw() {
-            // Mate on the last move still counts.
+        if pos.is_dead_draw() || pos.is_move_rule_draw() {
+            // Mate comes first, even if the mating move was a capture that leaves
+            // too little material, or the last one that the move rule allows.
             let mated = pos.in_check(pos.turn())
                 && pos.rules.must_avoid_check(pos.turn())
                 && !pos.has_legal_move();

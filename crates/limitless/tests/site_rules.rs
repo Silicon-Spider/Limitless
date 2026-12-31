@@ -137,7 +137,9 @@ fn recorded_games() {
 #[test]
 fn recorded_material_verdicts() {
     let mut failures = Vec::new();
-    for (verdict, text) in lines(include_str!("data/site_material.txt")) {
+    let recorded = lines(include_str!("data/site_material.txt"));
+    let explored = lines(include_str!("data/drawn_material.txt"));
+    for (verdict, text) in recorded.chain(explored) {
         let pos = Position::from_icn(text).unwrap();
         if pos.is_material_drawn() != (verdict == "drawn") {
             failures.push(format!("{text}: site says {verdict}"));

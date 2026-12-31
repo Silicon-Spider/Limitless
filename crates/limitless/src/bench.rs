@@ -2,10 +2,12 @@
 //!
 //! Searches a fixed set of positions from every variant to a fixed depth with a
 //! single thread and counts nodes. The total is a *signature* of the engine's
-//! behaviour: two builds with the same signature play the same moves, so a pure
-//! speedup or refactoring must not change it, and a change that is supposed to
-//! affect play must. Comparing signatures per variant also shows which variants
-//! a change touches at all.
+//! behaviour: two builds with the same signature search the same trees, so a pure
+//! speedup or refactoring must not change it. Comparing signatures per variant
+//! also shows which variants a change touches at all.
+//!
+//! The reverse does not hold entirely. What only happens at greater depths, or
+//! only with a clock, leaves the signature as it is.
 //!
 //! Every variant contributes its start and, from the same game, several later
 //! positions searched one after the other with warm tables, because some
@@ -19,7 +21,7 @@ use crate::time::Instant;
 use crate::variants::{self, Variant};
 use std::time::Duration;
 
-pub const DEFAULT_DEPTH: i32 = 7;
+pub const DEFAULT_DEPTH: i32 = 8;
 const POSITIONS: usize = 5;
 
 #[derive(Clone, Debug)]

@@ -16,8 +16,9 @@ name = "limitless"
 path = "src/main.rs"
 
 [features]
-# Turns every engine parameter into an engine option that can be changed at run
-# time. Needed for SPSA; off by default because constants optimise better.
+# Turns every entry of the `parameters!` tables into an engine option that can be
+# changed at run time. Needed for tuning by playing; off by default because
+# constants optimise better.
 tune = []
 
 [lints]
