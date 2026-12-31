@@ -71,7 +71,8 @@ const ownerOf = (type) => Math.floor(type / CODES.length);
 function pieceCode(type) {
   const owner = ownerOf(type);
   const code = CODES[type % CODES.length];
-  if (owner === 0 && code !== "vo" && code !== "ob") return `0${code}`;
+  // Whatever belongs to nobody stands in the way like an obstacle.
+  if (owner === 0 && code !== "vo") return "ob";
   if (owner > 2) return `${owner}${code}`;
   return owner === 1 ? code.toUpperCase() : code;
 }

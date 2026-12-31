@@ -76,7 +76,7 @@ so both need to learn that there is a choice.
 | | Supported | Not supported |
 |---|---|---|
 | Variants | All of `crates/limitless/src/variants.txt`: the whole list of the website, except | `4x4x4x4_Chess` and `5D_Chess`, where pieces move in their own way; `Omega_Squared`, `Omega_Cubed` and `Omega_Fourth`, which are too large |
-| Pieces | All types, royal queens included | Pieces of a third player |
+| Pieces | All types, royal queens included. Those that belong to nobody count as obstacles | Pieces of a third player |
 | Number of pieces | About 500 | More are accepted, but seen badly: four seconds are enough for depth 10 with 500 pieces and for depth 2 with 1000. With more than 5000 the engine exceeds its time |
 | Turn order | White and Black alternate; either may begin | Anything else |
 | Ways to win | All five, in any combination and different for each side | |

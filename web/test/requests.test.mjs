@@ -128,6 +128,16 @@ test("an en passant square that makes no sense means nothing", async (t) => {
   }
 });
 
+test("pieces that belong to nobody are in the way", async (t) => {
+  const { engine } = await meet(t);
+  const lf = gameFrom("w (8|1) 1,8,1,8 R1,1|K5,1|k5,8|p1,8");
+  assert((await generated(engine, lf)).includes("1,1>1,8"));
+  lf.position.set("1,4", 8); // a queen without an owner
+  const moves = await generated(engine, lf);
+  assert(moves.includes("1,1>1,4"), "it can be taken");
+  assert(!moves.includes("1,1>1,8"), "and is in the way until then");
+});
+
 test("castling requires a special right", async (t) => {
   const { engine, referee } = await meet(t);
   const icn = "w K5,1+|R8,1+|R-200,1+|k5,8|p5,7";
