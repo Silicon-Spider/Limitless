@@ -246,5 +246,8 @@ website's engine interface.
 * Terms for escape squares of the king, pieces protected by pawns, the number of
   attackers, and threats depending on who is to move improved that prediction by
   0.2% together, and were left out.
-* Armies without a queen or two rooks do not always manage to mate in the open;
-  `lab mates` shows which ones.
+* Mating a lone king in the open is not solved. With 10,000 nodes per move,
+  `lab mates` succeeds with 25 of its 34 armies from every start and with three only
+  sometimes. Six have never mated within 200 half-moves: king, rook and two knights;
+  two kings and rook; king, two knights and six bishops of one colour; king, two hawks
+  and bishop; and king with three hawks or three knightriders.

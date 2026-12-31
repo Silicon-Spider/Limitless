@@ -222,6 +222,23 @@ mod tests {
         Book::parse(&text).unwrap()
     }
 
+    /// The book that everybody uses unless told otherwise.
+    #[test]
+    fn the_standard_book_is_complete() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+        let book = Book::load(&format!("{root}{}", crate::run::DEFAULT_BOOK)).unwrap();
+        for v in variant_set("all").unwrap() {
+            assert_eq!(book.of(v.code).len(), 1000, "{}", v.code);
+        }
+        for o in &book.openings {
+            let mut pos = o.position().unwrap_or_else(|e| panic!("{e}"));
+            assert!(pos.outcome().is_none(), "{} {:?}", o.variant, o.moves);
+        }
+        // The ledger refers to this one.
+        let first = Book::load(&format!("{root}books/first.txt")).unwrap();
+        assert_eq!(first.hash, 0x746c_8d76_0a49_010d);
+    }
+
     #[test]
     fn any_prefix_of_the_schedule_is_balanced() {
         let book = book();
