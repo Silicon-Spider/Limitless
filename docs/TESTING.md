@@ -258,7 +258,9 @@ see while parameters are still far from their best values. The default time cont
 and confirm the whole set with one SPRT. The first match of this kind took three
 quarters of an hour on four cores, found 19 clear effects among 69 parameters, and
 was worth about 40 Elo. Repeat it from the new values until nothing stands out any
-more. If the default value of a parameter means "off", do not trust a proposal of half
+more. When many effects point the same way, for example all towards a wider search,
+they do not add up: the second match was an improvement only with half steps, and only
+for the clear effects. If the default value of a parameter means "off", do not trust a proposal of half
 a step: it has never been played.
 
 `lab spsa` is the alternative for polishing many parameters over tens of thousands
