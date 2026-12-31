@@ -28,10 +28,16 @@ struct Exchange<'a> {
 impl Exchange<'_> {
     #[inline(always)]
     fn skip_gone(&self, mut id: Id, dir: Dir) -> Id {
-        while id != NONE && (id == self.gone[0] || id == self.gone[1]) {
+        while id != NONE && (self.gone.contains(&id) || self.used != 0 && self.has_leapt(id)) {
             id = self.pos.graph.next(id, dir);
         }
         id
+    }
+
+    /// Whether a piece has left its place by leaping onto the square.
+    fn has_leapt(&self, id: Id) -> bool {
+        let mut leapers = self.leapers.iter().enumerate();
+        leapers.any(|(i, &l)| l == id && self.used >> i & 1 == 1)
     }
 
     /// Finds the cheapest piece of `side` that can capture. Returns its
@@ -250,6 +256,15 @@ mod tests {
             ),
             v(Pawn) - v(Rook)
         );
+    }
+
+    /// A leaper that has captured no longer blocks the line it stood on.
+    #[test]
+    fn a_line_opens_when_a_leaper_joins_in() {
+        // Hawk, rook and queen on one file; the hawk jumps over the rook.
+        let icn = "w K0,-9|k20,20|P4,4|R5,1|R5,0|p5,5|r5,7|ha5,8|q5,9";
+        assert_eq!(see(icn, "4,4>5,5"), 0);
+        assert_eq!(see(&icn.replace("|q5,9", ""), "4,4>5,5"), v(Kind::Pawn));
     }
 
     #[test]

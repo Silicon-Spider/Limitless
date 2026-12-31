@@ -96,14 +96,22 @@ fn digest(b: u64) -> u64 {
 impl Table {
     /// A table using about `megabytes` MiB.
     pub fn new(megabytes: usize) -> Table {
+        Table::try_new(megabytes).expect("memory for the hash table")
+    }
+
+    /// The same, but fails if there is not enough memory.
+    pub fn try_new(megabytes: usize) -> Result<Table, String> {
         let bytes = megabytes.max(1) << 20;
         let count = bytes / std::mem::size_of::<Cluster>();
-        let mut clusters = Vec::with_capacity(count);
+        let mut clusters = Vec::new();
+        clusters
+            .try_reserve_exact(count)
+            .map_err(|_| format!("not enough memory for a hash table of {megabytes} MiB"))?;
         clusters.resize_with(count, Cluster::default);
-        Table {
+        Ok(Table {
             clusters,
             generation: 1,
-        }
+        })
     }
 
     pub fn clear(&mut self) {

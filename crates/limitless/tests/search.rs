@@ -2,6 +2,7 @@
 
 use limitless::eval::Evaluator;
 use limitless::icn::write_move;
+use limitless::movegen::{Breadth, MoveList};
 use limitless::outcome::Reason;
 use limitless::position::Position;
 use limitless::rng::Rng;
@@ -328,4 +329,63 @@ fn a_huge_move_rule_is_as_good_as_none() {
         let (_, v) = solve(&format!("w 20/{limit} 11 (8|1) {pieces}"), &depth(5));
         assert_eq!(v.report.score, none.report.score, "limit {limit}");
     }
+}
+
+/// A slide can have a point although the piece sees nothing new from where it goes.
+#[test]
+fn quiet_slides_with_a_purpose_are_found() {
+    // A bishop has to guard the square on which the pawn promotes.
+    let (best, _) = solve(
+        "w (8|1) K-30,0|B3,-20|B-33,-1|N-40,0|N-41,3|N-42,0|p10,2|k40,60",
+        &depth(8),
+    );
+    assert!(
+        ["3,-20>17,-6", "3,-20>-4,-13"].contains(&best.as_str()),
+        "{best}"
+    );
+    // The queen is pinned by a protected rook. A bishop can step in between,
+    // although it does not move along files itself.
+    let (best, _) = solve(
+        "w (8|1) K0,0|Q0,5|B-20,-8|P-1,1|P1,1|P2,2|r0,20|p1,21|p2,22|b30,19|k26,31|p25,30|p26,30",
+        &depth(6),
+    );
+    assert_eq!(best, "-20,-8>0,12");
+}
+
+/// On small boards pawns can promote by a double step. That is a tactical move like
+/// any other promotion.
+#[test]
+fn a_double_step_can_promote() {
+    let pos = Position::from_icn("w (4|1) K0,0|P5,2+|P7,2|k20,20").unwrap();
+    let mut moves = MoveList::default();
+    pos.generate_captures(Breadth::Complete, &mut moves);
+    let texts: Vec<_> = moves.0.iter().map(|c| write_move(&pos, c.mv)).collect();
+    assert_eq!(texts, ["5,2>5,4=Q"]);
+    assert!(pos.is_tactical(moves.0[0].mv));
+    // The lesser promotions come with the quiet moves, and nothing comes twice.
+    pos.generate_quiets(Breadth::Complete, &mut moves);
+    let to = limitless::geometry::Square::new(5, 4);
+    let promotions = moves.0.iter().filter(|c| c.mv.to == to);
+    assert_eq!(promotions.count(), 4);
+}
+
+/// Many pieces that all attack each other must not keep the quiescence search busy
+/// for ever.
+#[test]
+fn crowded_boards_are_searched_in_finite_time() {
+    let mut rng = Rng::new(3);
+    let kinds = ["q", "r", "b", "n", "p", "ch", "am"];
+    let mut text = String::from("w K-40,0|k40,0");
+    for x in 0..11 {
+        for y in 0..11 {
+            let kind = *rng.pick(&kinds);
+            match rng.below(3) {
+                0 => text += &format!("|{kind}{x},{y}"),
+                1 => text += &format!("|{}{x},{y}", kind.to_uppercase()),
+                _ => {}
+            }
+        }
+    }
+    let (_, v) = solve(&text, &nodes(300_000));
+    assert!(v.report.depth >= 3, "depth {}", v.report.depth);
 }

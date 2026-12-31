@@ -58,6 +58,8 @@ pub struct Picker {
     /// Captures that lose material, kept for the end.
     bad: MoveList,
     bad_next: usize,
+    /// The list is in order already.
+    sorted: bool,
     /// Set by the search when further quiet moves are hopeless.
     pub skip_quiets: bool,
 }
@@ -98,6 +100,7 @@ impl Picker {
             next: 0,
             bad: buffers.1,
             bad_next: 0,
+            sorted: false,
             skip_quiets: false,
         }
     }
@@ -178,6 +181,7 @@ impl Picker {
                 Stage::GenerateQuiets => {
                     self.list.0.clear();
                     self.next = 0;
+                    self.sorted = false;
                     if !self.skip_quiets {
                         pos.generate_quiets(self.breadth, &mut self.list);
                         self.score_quiets(pos, history);
@@ -245,17 +249,25 @@ impl Picker {
         }
     }
 
-    /// Selection sort, one step at a time. Few moves are usually needed.
+    /// Selection sort, one step at a time. Few moves are usually needed. With a
+    /// thousand pieces on the board, however, there are tens of thousands.
     #[inline]
     fn take_best(&mut self) -> Option<Candidate> {
+        const LONG: usize = 1000;
         let list = &mut self.list.0;
         let mut best = self.next;
         if best >= list.len() {
             return None;
         }
-        for i in best + 1..list.len() {
-            if list[i].merit > list[best].merit {
-                best = i;
+        if best == 0 && list.len() > LONG {
+            list.sort_by_key(|c| std::cmp::Reverse(c.merit));
+            self.sorted = true;
+        }
+        if !self.sorted {
+            for i in best + 1..list.len() {
+                if list[i].merit > list[best].merit {
+                    best = i;
+                }
             }
         }
         list.swap(self.next, best);

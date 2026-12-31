@@ -130,6 +130,9 @@ parameters! {
         max_share = 30, 10..=70, step 5;
         /// Hard limit as a multiple of the planned time.
         hard_ratio = 420, 150..=900, step 45;
+        /// Share of the planned time after which no new iteration is begun, since
+        /// it would take too long.
+        last_start = 100, 25..=150, step 10;
         /// Planned time when the best move has been stable for long.
         stable = 62, 30..=100, step 6;
         /// Planned time when the best move has just changed.

@@ -32,6 +32,10 @@
 //! interval and allow local regrouping, and squares that control the lines next
 //! to the enemy king, which is how a king is fenced in when the board has no
 //! edge.
+//!
+//! Two purposes of a move do not show in what the slider sees: blocking an attack
+//! on a line it does not move along itself, and guarding an empty square on which
+//! a pawn is about to promote. Both are added.
 
 use crate::attacks::{CheckInfo, ROSE_PATHS, rose_path};
 use crate::geometry::{Coord, STEP, Square, along, is_prime, line_key, square_on};
@@ -429,7 +433,7 @@ impl Position {
 
     /// Whether a pawn arriving on rank `y` turns into something else.
     #[inline(always)]
-    fn promotes(&self, us: Color, y: Coord) -> bool {
+    pub(crate) fn promotes(&self, us: Color, y: Coord) -> bool {
         self.rules.is_promotion_rank(us, y) && !self.promotions(us).is_empty()
     }
 
@@ -457,7 +461,8 @@ impl Position {
         let us = self.turn();
         let forward = us.forward();
         for &id in self.list(us, Class::Pawn) {
-            let at = self.node(id).at;
+            let node = self.node(id);
+            let at = node.at;
             for dx in [-1, 1] {
                 let to = at.offset(dx, forward);
                 let target = self.graph.at(to);
@@ -465,12 +470,17 @@ impl Position {
                     self.push_pawn_move(Move::new(id, to, target), Promote::Best, breadth, out);
                 }
             }
-            let to = at.offset(0, forward);
-            if self.promotes(us, to.y)
-                && self.graph.at(to) == NONE
-                && self.rules.border.contains(to)
-            {
-                self.push_pawn_move(Move::new(id, to, NONE), Promote::Best, breadth, out);
+            let free = |s: Square| self.graph.at(s) == NONE && self.rules.border.contains(s);
+            let one = at.offset(0, forward);
+            if self.promotes(us, one.y) && free(one) {
+                self.push_pawn_move(Move::new(id, one, NONE), Promote::Best, breadth, out);
+            }
+            // On small boards a double step can go right to the last rank.
+            let two = one.offset(0, forward);
+            if node.special && self.promotes(us, two.y) && free(one) && free(two) {
+                let mut mv = Move::new(id, two, NONE);
+                mv.kind = MoveKind::DoubleStep;
+                self.push_pawn_move(mv, Promote::Best, breadth, out);
             }
         }
         self.en_passant_captures(breadth, out);
@@ -499,14 +509,14 @@ impl Position {
     pub fn generate_quiets(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         self.pawn_quiets(breadth, out);
-        let targets = self.targets(breadth);
+        let aims = self.aims(breadth);
         for class in [Class::Leaper, Class::Royal] {
             for &id in self.list(us, class) {
                 let kind = self.kind(id);
                 let start = out.len();
                 self.leaper_moves(id, out, |t| t == NONE || self.is_obstacle(t));
                 if class == Class::Leaper {
-                    self.add_leaper_merits(kind, &targets, start, out);
+                    self.add_leaper_merits(kind, &aims.targets, start, out);
                 }
                 match kind {
                     Kind::Huygen => {
@@ -524,7 +534,7 @@ impl Position {
                 }
             }
         }
-        self.slider_quiets(breadth, &targets, out);
+        self.slider_quiets(breadth, &aims, out);
     }
 
     /// Credits leaps from which the piece attacks something worthwhile.
@@ -535,9 +545,8 @@ impl Position {
             if merit == 0 {
                 continue;
             }
-            let at = self.node(t.id).at;
             for c in &mut out.0[start..] {
-                let hits = leapers_by_offset(at.x - c.mv.to.x, at.y - c.mv.to.y);
+                let hits = leapers_by_offset(t.at.x - c.mv.to.x, t.at.y - c.mv.to.y);
                 if hits >> kind.index() & 1 == 1 {
                     c.merit += merit;
                 }
@@ -567,18 +576,20 @@ impl Position {
                 continue;
             }
             // The best promotion was already generated with the captures.
-            let which = if self.promotes(us, to.y) {
-                Promote::Rest
-            } else {
-                Promote::All
+            let which = |to: Square| {
+                if self.promotes(us, to.y) {
+                    Promote::Rest
+                } else {
+                    Promote::All
+                }
             };
-            self.push_pawn_move(Move::new(id, to, NONE), which, breadth, out);
+            self.push_pawn_move(Move::new(id, to, NONE), which(to), breadth, out);
             if node.special {
                 let to = to.offset(0, forward);
                 if self.graph.at(to) == NONE && self.rules.border.contains(to) {
                     let mut mv = Move::new(id, to, NONE);
                     mv.kind = MoveKind::DoubleStep;
-                    self.push_pawn_move(mv, Promote::All, breadth, out);
+                    self.push_pawn_move(mv, which(to), breadth, out);
                 }
             }
         }
@@ -1037,14 +1048,70 @@ impl Position {
     /// Whether the side to move has any legal move at all.
     pub fn has_legal_move(&mut self) -> bool {
         let info = self.check_info();
-        // Candidates include a shortest step in every direction, and a move
-        // that is legal at all is legal for a shortest step, so this is exact.
-        let moves = self.candidates(&info, Breadth::Wide);
-        moves.0.iter().any(|c| self.is_legal(c.mv, &info))
+        self.has_ordinary_move(&info)
             || info.irregular && {
                 let moves = self.long_slides();
                 moves.0.iter().any(|c| self.is_legal(c.mv, &info))
             }
+    }
+
+    /// The same in a hurry, for the search. Only wrong if an enemy huygen or rose
+    /// is involved and the only legal moves are slides over some distance.
+    pub(crate) fn has_ordinary_move(&mut self, info: &CheckInfo) -> bool {
+        let us = self.turn();
+        let mut moves = MoveList::default();
+        if info.in_check() && self.rules.must_avoid_check(us) {
+            self.generate_evasions(info, Breadth::Wide, &mut moves);
+            return moves.0.iter().any(|c| self.is_legal(c.mv, info));
+        }
+        // The very first piece can move in nearly all positions, so do not generate
+        // everything at once.
+        let officers: Vec<Id> = self.officers(us).collect();
+        for id in officers {
+            moves.0.clear();
+            self.shortest_moves(id, &mut moves);
+            if moves.0.iter().any(|c| self.is_legal(c.mv, info)) {
+                return true;
+            }
+        }
+        moves.0.clear();
+        self.pawn_captures(Breadth::Wide, &mut moves);
+        self.pawn_quiets(Breadth::Wide, &mut moves);
+        moves.0.iter().any(|c| self.is_legal(c.mv, info))
+    }
+
+    /// Moves of an officer, but of its slides only the shortest in each direction.
+    /// If a slide is legal, then so is that one. Castling is left out, because it is
+    /// only legal if the king can also step aside.
+    fn shortest_moves(&self, id: Id, out: &mut MoveList) {
+        let us = self.turn();
+        let node = self.node(id);
+        let kind = node.piece.kind();
+        let accept = |t: Id| t == NONE || self.is_enemy(t, us) || self.is_obstacle(t);
+        self.leaper_moves(id, out, accept);
+        self.slider_captures(id, us, out);
+        if kind.is_royal() {
+            self.royal_slides(id, kind.slides(), Breadth::Wide, out);
+            return;
+        }
+        for dir in slide_dirs(kind.slides()) {
+            let (axis, n) = (dir / 2, node.link[dir]);
+            if self.room(id, dir) > 0 {
+                let sign = 1 - 2 * (dir as Coord & 1);
+                let (key, t) = (line_key(axis, node.at), along(axis, node.at));
+                out.push(Move::new(id, square_on(axis, key, t + sign), NONE));
+            } else if n != NONE && self.is_obstacle(n) {
+                out.push(Move::new(id, self.node(n).at, n));
+            }
+        }
+        match kind {
+            Kind::Huygen => {
+                self.huygen_captures(id, out, |t| self.is_enemy(t, us));
+                self.huygen_quiets(id, HUYGEN_QUIET_REACH, out);
+            }
+            Kind::Rose => self.rose_moves(id, out, accept),
+            _ => {}
+        }
     }
 
     /// Whether [`Breadth::Complete`] really means every legal move.

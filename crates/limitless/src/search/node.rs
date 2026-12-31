@@ -18,6 +18,8 @@ use crate::position::Move;
 use crate::tt::{Bound, Hit, NO_EVAL};
 use crate::values::nominal;
 
+/// Captures per node of the quiescence search, recaptures not included.
+const FRESH_CAPTURES: i32 = 2;
 /// Entries in front of the stack, so that "four plies ago" always exists.
 pub(super) const PAD: usize = 4;
 /// Marks a node without a static evaluation (the side to move is in check).
@@ -167,7 +169,7 @@ impl Search<'_> {
             // too little material, or the last one that the move rule allows.
             let mated = pos.in_check(pos.turn())
                 && pos.rules.must_avoid_check(pos.turn())
-                && !pos.has_legal_move();
+                && !pos.has_ordinary_move(&pos.check_info());
             return Some(if mated {
                 ply as i32 - MATE
             } else {
@@ -464,6 +466,7 @@ impl Search<'_> {
         let mut best_move = Move::NULL;
         let mut count = 0;
         let mut root_index = 0;
+        let mut quiets_tried = 0;
         let on_main_line = self.frame(ply).on_main_line;
         let table_tactical = !table_move.is_null() && self.w.pos.is_tactical(table_move);
 
@@ -519,7 +522,7 @@ impl Search<'_> {
                 let effective = (depth - 1 - reduction / 1024).max(0);
                 if !tactical {
                     let limit = self.w.quiet_limit(depth, improving);
-                    if self.w.frames[ply + PAD].quiets.len() as i32 >= limit {
+                    if quiets_tried >= limit {
                         picker.skip_quiets = true;
                     }
                     if !gives_check {
@@ -660,6 +663,7 @@ impl Search<'_> {
                 };
                 let r = &mut self.w.root_moves[root_index - 1];
                 r.nodes += nodes;
+                r.done = true;
                 if let Some(line) = pv {
                     r.score = score;
                     r.pv = line;
@@ -688,8 +692,11 @@ impl Search<'_> {
                     if frame.captures.len() < 32 {
                         frame.captures.push(mv);
                     }
-                } else if frame.quiets.len() < 64 {
-                    frame.quiets.push(mv);
+                } else {
+                    quiets_tried += 1;
+                    if frame.quiets.len() < 64 {
+                        frame.quiets.push(mv);
+                    }
                 }
             }
         }
@@ -704,7 +711,7 @@ impl Search<'_> {
             }
             // With irregular pieces around, make sure that there is really no
             // move before calling it mate or stalemate.
-            if !info.irregular || !self.w.pos.has_legal_move() {
+            if !info.irregular || !self.w.pos.has_ordinary_move(&info) {
                 return if forced {
                     ply as i32 - MATE
                 } else {
@@ -1017,6 +1024,11 @@ impl Search<'_> {
                             continue;
                         }
                     }
+                    // Where many pieces stand close together, there is no end to
+                    // captures. If the best ones do not help, others will not.
+                    if !in_check && !recapture && mv.promo.is_none() && count >= FRESH_CAPTURES {
+                        continue;
+                    }
                     // Far down, only recaptures and clear gains keep going.
                     let need = if qply > sp::qs_far() && !recapture {
                         sp::qs_gain()
@@ -1057,7 +1069,7 @@ impl Search<'_> {
             return 0;
         }
         if forced && count == 0 && best == -INFINITE {
-            if !info.irregular || !self.w.pos.has_legal_move() {
+            if !info.irregular || !self.w.pos.has_ordinary_move(&info) {
                 return ply as i32 - MATE;
             }
             return alpha;

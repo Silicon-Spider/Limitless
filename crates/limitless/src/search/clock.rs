@@ -13,6 +13,8 @@ use std::time::Duration;
 pub struct Clock {
     pub remaining: Duration,
     pub increment: Duration,
+    /// Moves until the clock is set anew, if it ever is.
+    pub moves_to_go: Option<u64>,
 }
 
 /// Time limits of one search.
@@ -23,6 +25,8 @@ pub struct Budget {
     pub planned: Option<Duration>,
     /// Time after which the search is aborted.
     pub hard: Option<Duration>,
+    /// If not zero, the clock counts nodes: so many are a millisecond.
+    pub nodes_per_ms: u64,
 }
 
 impl Budget {
@@ -31,6 +35,7 @@ impl Budget {
             start,
             planned: None,
             hard: None,
+            nodes_per_ms: 0,
         }
     }
 
@@ -41,6 +46,7 @@ impl Budget {
             start,
             planned: None,
             hard: Some(limit),
+            nodes_per_ms: 0,
         }
     }
 
@@ -50,29 +56,38 @@ impl Budget {
         // Never plan with time that communication may eat up.
         let remaining = (ms(clock.remaining) - ms(overhead)).max(1.0);
         let increment = ms(clock.increment);
-        let planned = remaining / tp::horizon() as f64 + increment * percent(tp::increment());
-        let ceiling = remaining * percent(tp::max_share());
+        let (mut horizon, mut share) = (tp::horizon() as f64, percent(tp::max_share()));
+        if let Some(n) = clock.moves_to_go {
+            // Leave something for surprises.
+            horizon = horizon.min(n as f64 + 1.0);
+            share = share.max(0.8 / n as f64);
+        }
+        let planned = remaining / horizon + increment * percent(tp::increment());
+        let ceiling = remaining * share;
         let planned = planned.min(ceiling);
         let hard = (planned * percent(tp::hard_ratio())).min(ceiling.max(planned));
         Budget {
             start,
             planned: Some(Duration::from_secs_f64(planned / 1000.0)),
             hard: Some(Duration::from_secs_f64(hard.max(1.0) / 1000.0)),
+            nodes_per_ms: 0,
         }
     }
 
-    pub fn elapsed(&self) -> Duration {
-        self.start.elapsed()
-    }
-
-    pub fn is_exhausted(&self) -> bool {
-        self.hard.is_some_and(|h| self.elapsed() >= h)
+    /// Time since the beginning of a search that has visited `nodes` so far.
+    pub fn elapsed(&self, nodes: u64) -> Duration {
+        match self.nodes_per_ms {
+            0 => self.start.elapsed(),
+            n => Duration::from_micros(nodes.saturating_mul(1000) / n),
+        }
     }
 
     /// Whether to stop between iterations.
-    pub fn is_enough(&self, progress: &Progress) -> bool {
-        self.planned
-            .is_some_and(|p| self.elapsed().as_secs_f64() >= p.as_secs_f64() * progress.factor())
+    pub fn is_enough(&self, progress: &Progress, nodes: u64) -> bool {
+        self.planned.is_some_and(|p| {
+            let share = tp::last_start() as f64 / 100.0;
+            self.elapsed(nodes).as_secs_f64() >= p.as_secs_f64() * progress.factor() * share
+        })
     }
 }
 
@@ -118,6 +133,7 @@ mod tests {
         let clock = Clock {
             remaining: secs(remaining),
             increment: secs(increment),
+            moves_to_go: None,
         };
         Budget::from_clock(Instant::now(), clock, secs(0.01))
     }

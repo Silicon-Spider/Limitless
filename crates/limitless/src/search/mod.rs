@@ -97,6 +97,8 @@ struct RootMove {
     mv: Move,
     score: i32,
     nodes: u64,
+    /// Searched in the current window.
+    done: bool,
     pv: Vec<Move>,
 }
 
@@ -125,6 +127,8 @@ struct Worker {
     /// there are.
     poll_interval: u64,
     published: u64,
+    /// Time of the last look.
+    looked: Duration,
     stopped: bool,
     /// Null moves are off above this ply, during verification searches.
     null_allowed_from: usize,
@@ -154,6 +158,7 @@ impl Worker {
             next_poll: 0,
             poll_interval: 1024,
             published: 0,
+            looked: Duration::ZERO,
             stopped: false,
             null_allowed_from: 0,
             main_line: Vec::new(),
@@ -200,6 +205,7 @@ impl Worker {
         self.nodes = 0;
         self.next_poll = 0;
         self.poll_interval = (1024 / (1 + pos.on_board().count() as u64 / 100)).max(16);
+        self.looked = Duration::ZERO;
         self.published = 0;
         self.stopped = false;
         self.null_allowed_from = 0;
@@ -231,9 +237,22 @@ impl Worker {
                     mv: p.mv,
                     score: -INFINITE,
                     nodes: 0,
+                    done: false,
                     pv: vec![p.mv],
                 });
             }
+        }
+        if self.root_moves.is_empty() {
+            // Perhaps there is a move so far-fetched that it was not generated.
+            let last_resort = self.pos.legal_candidates(Breadth::Root);
+            self.root_moves
+                .extend(last_resort.into_iter().map(|mv| RootMove {
+                    mv,
+                    score: -INFINITE,
+                    nodes: 0,
+                    done: false,
+                    pv: vec![mv],
+                }));
         }
     }
 
@@ -249,6 +268,7 @@ impl Worker {
         let mut lowered = 0;
         loop {
             self.frames[PAD].on_main_line = !self.main_line.is_empty();
+            self.root_moves.iter_mut().for_each(|r| r.done = false);
             let mut search = Search { w: self, ctx };
             let score =
                 search.search::<true, true>(alpha, beta, (depth - lowered).max(1), 0, false);
@@ -284,6 +304,29 @@ impl Worker {
         }
     }
 
+    /// Makes the best of an iteration that was cut short. It counts if it has found
+    /// something better than its first move, or at least something new about it. If
+    /// it was the very first one, there is nothing else to go by.
+    fn salvage(&mut self) {
+        self.promote_best();
+        let first = &self.root_moves[0];
+        if first.score == -INFINITE {
+            return; // not even one move was finished
+        }
+        if first.score < -MATE_BOUND && self.finished.score >= -MATE_BOUND {
+            // What has been the best move until now loses by force, and there was no
+            // time to look at the others. None of them can be worse.
+            let others = &self.root_moves[1..];
+            let other = others.iter().find(|r| !r.done).or(others.first());
+            if let Some(r) = other {
+                self.finished.pv = vec![r.mv];
+                return;
+            }
+        }
+        self.finished.score = first.score;
+        self.finished.pv = first.pv.clone();
+    }
+
     fn iterate(&mut self, ctx: &Shared, limits: &Limits, mut on_report: impl FnMut(&Worker)) {
         let max_depth = limits
             .depth
@@ -301,14 +344,7 @@ impl Worker {
             // Helpers look at slightly different depths to spread out.
             self.aspire(ctx, depth + (self.id % 2) as i32);
             if self.stopped {
-                // An unfinished iteration still counts if it has already found
-                // something better than its first move.
-                self.promote_best();
-                let r = &self.root_moves[0];
-                if r.score > -INFINITE && r.score.abs() <= MATE && previous.depth > 0 {
-                    self.finished.score = r.score;
-                    self.finished.pv = r.pv.clone();
-                }
+                self.salvage();
                 break;
             }
             let r = &self.root_moves[0];
@@ -352,7 +388,8 @@ impl Worker {
                     drop: reference.clamp(-2000, 2000) - score.clamp(-2000, 2000),
                     effort: self.root_moves[0].nodes as f64 / self.nodes.max(1) as f64,
                 };
-                if ctx.budget.is_enough(&progress) {
+                let nodes = ctx.nodes.load(Relaxed) + self.nodes - self.published;
+                if ctx.budget.is_enough(&progress, nodes) {
                     break;
                 }
             }
@@ -402,7 +439,7 @@ impl Shared<'_> {
     fn poll(&self, w: &mut Worker) -> u64 {
         let total = self.nodes.fetch_add(w.nodes - w.published, Relaxed) + w.nodes - w.published;
         w.published = w.nodes;
-        if self.node_limit.is_some_and(|n| total >= n) || w.id == 0 && self.budget.is_exhausted() {
+        if self.node_limit.is_some_and(|n| total >= n) || w.id == 0 && self.time_is_up(w, total) {
             self.over.store(true, Relaxed);
         }
         w.stopped = self.over.load(Relaxed) || self.interrupt.load(Relaxed);
@@ -410,6 +447,19 @@ impl Shared<'_> {
             .node_limit
             .map_or(w.poll_interval, |n| n.saturating_sub(total).max(1));
         w.nodes + left.min(w.poll_interval)
+    }
+
+    /// Looks at the clock, more often if nodes turn out to take long.
+    fn time_is_up(&self, w: &mut Worker, nodes: u64) -> bool {
+        let Some(limit) = self.budget.hard else {
+            return false;
+        };
+        let now = self.budget.elapsed(nodes);
+        if now.saturating_sub(w.looked) > Duration::from_millis(3) {
+            w.poll_interval = (w.poll_interval / 2).max(1);
+        }
+        w.looked = now;
+        now >= limit
     }
 }
 
@@ -419,6 +469,10 @@ pub struct Options {
     pub threads: usize,
     /// Time lost per move outside the engine's control.
     pub overhead: Duration,
+    /// If not zero, all times are measured by counting nodes, so many per
+    /// millisecond. This makes games with a clock repeatable and independent of how
+    /// busy the machine is.
+    pub nodes_per_ms: u64,
 }
 
 impl Default for Options {
@@ -427,6 +481,7 @@ impl Default for Options {
             hash_mb: 32,
             threads: 1,
             overhead: Duration::from_millis(10),
+            nodes_per_ms: 0,
         }
     }
 }
@@ -456,14 +511,24 @@ impl Engine {
         &self.options
     }
 
-    pub fn set_options(&mut self, options: Options) {
+    /// Fails, and changes nothing, if there is not enough memory.
+    pub fn set_options(&mut self, options: Options) -> Result<(), String> {
         if options.hash_mb != self.options.hash_mb {
-            self.table = Table::new(options.hash_mb);
+            // Give back the old table before asking for the new one.
+            self.table = Table::new(1);
+            match Table::try_new(options.hash_mb) {
+                Ok(table) => self.table = table,
+                Err(e) => {
+                    self.table = Table::new(self.options.hash_mb);
+                    return Err(e);
+                }
+            }
         }
         if options.threads != self.options.threads {
             self.workers = (0..options.threads.max(1)).map(Worker::new).collect();
         }
         self.options = options;
+        Ok(())
     }
 
     /// Setting this flag ends the current search as soon as possible. Whoever
@@ -497,6 +562,10 @@ impl Engine {
             (None, Some(c)) => Budget::from_clock(start, c, overhead),
             _ => Budget::unlimited(start),
         };
+        let budget = Budget {
+            nodes_per_ms: self.options.nodes_per_ms,
+            ..budget
+        };
         self.table.new_search();
         for w in &mut self.workers {
             w.start(pos);
@@ -510,14 +579,17 @@ impl Engine {
             nodes: AtomicU64::new(0),
             expected: self.last_score,
         };
-        let report = |w: &Worker| Report {
-            depth: w.finished.depth,
-            seldepth: w.seldepth,
-            score: w.finished.score,
-            nodes: ctx.nodes.load(Relaxed) + w.nodes - w.published,
-            time: start.elapsed(),
-            fill: ctx.table.fill_permille(),
-            pv: w.line_text(pos),
+        let report = |w: &Worker| {
+            let nodes = ctx.nodes.load(Relaxed) + w.nodes - w.published;
+            Report {
+                depth: w.finished.depth,
+                seldepth: w.seldepth,
+                score: w.finished.score,
+                nodes,
+                time: ctx.budget.elapsed(nodes),
+                fill: ctx.table.fill_permille(),
+                pv: w.line_text(pos),
+            }
         };
         let (main, helpers) = self.workers.split_first_mut().expect("at least one worker");
         if main.root_moves.is_empty() {
@@ -567,5 +639,51 @@ impl Engine {
             best: Some(best),
             report,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// If the best move so far turns out to lose by force just before time runs
+    /// out, any other move is better.
+    #[test]
+    fn a_move_that_loses_by_force_is_not_played() {
+        let mut w = Worker::new(0);
+        w.start(&Position::new(&crate::variants::all()[0].setup()).unwrap());
+        let moves: Vec<Move> = w.root_moves.iter().map(|r| r.mv).collect();
+        w.finished = Finished {
+            depth: 5,
+            score: 50,
+            pv: vec![moves[0]],
+        };
+        w.root_moves[0].score = 6 - MATE;
+        w.root_moves[0].done = true;
+        w.root_moves[1].done = true;
+        w.salvage();
+        assert_eq!(w.finished.pv, [moves[2]], "the first one not looked at");
+        assert_eq!(w.finished.score, 50, "nothing is known to the contrary");
+
+        // If it is merely worse than expected, there is no reason to panic.
+        w.root_moves[0].score = -120;
+        w.root_moves[0].pv = vec![moves[0], moves[3]];
+        w.salvage();
+        assert_eq!((w.finished.score, w.finished.pv[0]), (-120, moves[0]));
+
+        // In the very first iteration, the best of the moves examined so far counts.
+        w.finished = Finished::default();
+        w.root_moves[1].score = 30;
+        w.root_moves[1].pv = vec![moves[1]];
+        w.salvage();
+        assert_eq!((w.finished.score, w.finished.pv[0]), (30, moves[1]));
+        w.root_moves[..2].rotate_right(1);
+
+        // And if the previous iteration has seen the mate already, there is no news.
+        w.finished.score = 8 - MATE;
+        w.root_moves[0].score = 6 - MATE;
+        w.root_moves[1].score = -INFINITE;
+        w.salvage();
+        assert_eq!((w.finished.score, w.finished.pv[0]), (6 - MATE, moves[0]));
     }
 }

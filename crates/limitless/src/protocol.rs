@@ -3,9 +3,11 @@
 //! ```text
 //! position icn <ICN> [moves <move> ...]
 //! position variant <code> [moves <move> ...]
-//! go [wtime ms] [btime ms] [winc ms] [binc ms] [movetime ms] [depth n] [nodes n] [infinite]
+//! go [wtime ms] [btime ms] [winc ms] [binc ms] [movestogo n] [movetime ms] [depth n] [nodes n] [infinite]
 //! bestmove 5,2>5,4
 //! ```
+//!
+//! `ponder`, `searchmoves` and `mate` are not supported.
 //!
 //! Besides the standard commands there are `bench [depth]`, `perft <depth>` (for
 //! boards with borders all around), `eval`, `d` (show the position) and `params`
@@ -56,10 +58,10 @@ pub fn info_line(r: &Report) -> String {
 
 /// Parses everything after `position`.
 pub fn parse_position(text: &str) -> Result<Position, String> {
-    let (kind, rest) = text
-        .trim()
-        .split_once(' ')
-        .ok_or("position needs arguments")?;
+    let (kind, rest) = split_command(text);
+    if rest.is_empty() {
+        return Err("position needs arguments".into());
+    }
     // Tags may contain anything, even this word.
     let tags = rest.rfind(']').map_or(0, |i| i + 1);
     let (start, moves) = match rest[tags..].find(" moves") {
@@ -94,6 +96,7 @@ fn play_moves(pos: &mut Position, moves: &str) -> Result<(), String> {
 pub fn parse_limits(text: &str, turn: Color) -> Result<Limits, String> {
     let mut limits = Limits::default();
     let (mut time, mut increment) = ([None; 2], [0u64; 2]);
+    let mut moves_to_go = None;
     let mut words = text.split_whitespace();
     while let Some(word) = words.next() {
         if word == "infinite" {
@@ -109,13 +112,14 @@ pub fn parse_limits(text: &str, turn: Color) -> Result<Limits, String> {
             "btime" => time[1] = Some(positive),
             "winc" => increment[0] = positive,
             "binc" => increment[1] = positive,
+            "movestogo" => moves_to_go = (value > 0).then_some(value as u64),
             "movetime" => limits.move_time = Some(Duration::from_millis(positive)),
             "depth" => limits.depth = Some(value.clamp(1, 1000) as i32),
             "nodes" => limits.nodes = Some(positive.max(1)),
             _ => {
                 return Err(format!(
                     "unknown search limit {word:?}; known are wtime, btime, winc, binc, \
-                     movetime, depth, nodes and infinite"
+                     movestogo, movetime, depth, nodes and infinite"
                 ));
             }
         }
@@ -124,9 +128,19 @@ pub fn parse_limits(text: &str, turn: Color) -> Result<Limits, String> {
         limits.clock = Some(Clock {
             remaining: Duration::from_millis(t),
             increment: Duration::from_millis(increment[turn.index()]),
+            moves_to_go,
         });
+    } else if time[turn.other().index()].is_some() {
+        return Err("the clock of the side to move is missing".into());
     }
     Ok(limits)
+}
+
+/// Splits a line into the command and the rest.
+fn split_command(line: &str) -> (&str, &str) {
+    let line = line.trim();
+    let (command, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    (command, rest.trim_start())
 }
 
 /// Text of a search result; `(none)` if there is no legal move.
@@ -190,6 +204,12 @@ impl Interrupts {
         self.update(|r| r.endless = endless);
     }
 
+    /// Whether a search is running or about to begin.
+    fn is_busy(&self) -> bool {
+        let r = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        r.issued > r.finished
+    }
+
     fn search_ended(&self) {
         self.update(|r| {
             r.finished += 1;
@@ -229,10 +249,15 @@ pub fn run() {
             let Ok(line) = line else { break };
             // Names of players come in all sorts of encodings.
             let line = String::from_utf8_lossy(&line).trim().to_string();
-            let command = line.split_whitespace().next().unwrap_or("");
-            match command {
+            match split_command(&line).0 {
                 "stop" => {
                     interrupts.stop_was_read();
+                    continue;
+                }
+                // The answer must not wait for the end of a search. At other times it
+                // must, namely for everything that was asked for before.
+                "isready" if interrupts.is_busy() => {
+                    say("readyok");
                     continue;
                 }
                 "go" => interrupts.go_was_read(),
@@ -251,7 +276,7 @@ pub fn run() {
         let _ = tx.send("quit".into());
     });
     while let Ok(line) = rx.recv() {
-        if line == "quit" {
+        if split_command(&line).0 == "quit" {
             return;
         }
         session.execute(&line);
@@ -265,7 +290,7 @@ fn say(text: &str) {
 
 impl Session {
     pub fn execute(&mut self, line: &str) {
-        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let (command, rest) = split_command(line);
         let result = match command {
             "" | "stop" => Ok(()),
             "uci" => {
@@ -316,6 +341,7 @@ impl Session {
         say("option name Hash type spin default 32 min 1 max 65536");
         say("option name Threads type spin default 1 min 1 max 256");
         say("option name Move Overhead type spin default 10 min 0 max 5000");
+        say("option name Nodes per ms type spin default 0 min 0 max 1000000");
         if cfg!(feature = "tune") {
             for p in params::all() {
                 say(&format!(
@@ -345,6 +371,7 @@ impl Session {
             "hash" => options.hash_mb = number(1, 65536)?,
             "threads" => options.threads = number(1, 256)?,
             "move overhead" => options.overhead = Duration::from_millis(number(0, 5000)? as u64),
+            "nodes per ms" => options.nodes_per_ms = number(0, 1_000_000)? as u64,
             _ => {
                 let v = value
                     .parse()
@@ -352,8 +379,7 @@ impl Session {
                 return params::set(name, v);
             }
         }
-        self.engine.set_options(options);
-        Ok(())
+        self.engine.set_options(options)
     }
 
     fn set_position(&mut self, text: &str) -> Result<(), String> {
@@ -385,9 +411,22 @@ impl Session {
             }
         };
         self.interrupts.search_begins(limits.is_endless());
-        let verdict = self
-            .engine
-            .search(&self.pos, &limits, |r| say(&info_line(r)));
+        let mut last = (0, Vec::new());
+        let verdict = self.engine.search(&self.pos, &limits, |r| {
+            say(&info_line(r));
+            last = (r.score, r.pv.clone());
+        });
+        // The search was cut short but has found something new. Whoever measures time
+        // by nodes needs to know how many it were in the end.
+        let r = &verdict.report;
+        let news = (r.score, &r.pv) != (last.0, &last.1);
+        if !r.pv.is_empty() && news || self.engine.options().nodes_per_ms > 0 {
+            say(&info_line(r));
+        }
+        // Without a limit, it is over only when somebody says so.
+        while limits.is_endless() && !self.interrupts.flag.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         self.interrupts.search_ended();
         say(&format!("bestmove {}", best_move(&self.pos, &verdict)));
         Ok(())
