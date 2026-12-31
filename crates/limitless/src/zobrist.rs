@@ -9,7 +9,7 @@
 //! equal rooks to the opposite corners of a rectangle would cancel out.
 
 use crate::geometry::Square;
-use crate::piece::{Kind, Piece};
+use crate::piece::Piece;
 
 #[inline(always)]
 const fn fold(a: u64, b: u64) -> u64 {
@@ -62,17 +62,16 @@ pub fn en_passant(s: Square) -> u64 {
     fold(fold(s.x as u64 ^ EP_SALT.0, s.y as u64 ^ EP_SALT.1), FINAL)
 }
 
-/// Key for a kind count, used to index tables by material.
-#[inline(always)]
-pub fn material(piece: Piece, count: usize) -> u64 {
-    debug_assert!(piece.kind() != Kind::Void);
-    fold(PIECE_SALT[piece.index()].0, constant(3000 + count as u64))
+/// Hash of a text.
+pub fn text(s: &str) -> u64 {
+    s.bytes()
+        .fold(FINAL, |h, b| fold(h ^ b as u64, SPECIAL_SALT))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::piece::Color;
+    use crate::piece::{Color, Kind};
     use std::collections::HashSet;
 
     #[test]

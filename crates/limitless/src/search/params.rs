@@ -1,0 +1,100 @@
+//! Tunable constants of the search.
+
+use crate::parameters;
+
+parameters! {
+    /// Search parameters. Depths are in plies, reductions in 1/1024 ply, scores
+    /// in centipawns.
+    pub mod sp in "search" {
+        /// First aspiration window.
+        window = 24, 8..=80, step 5;
+        /// Growth of the window after a miss, in percent.
+        window_growth = 90, 20..=300, step 25;
+
+        // Whole-node pruning.
+        /// Reverse futility: static surplus per ply that ends the node.
+        rfp_margin = 78, 30..=160, step 9;
+        rfp_improving = 62, 0..=160, step 10;
+        rfp_depth = 8, 4..=12, step 1;
+        razor_base = 260, 80..=600, step 35;
+        razor_slope = 210, 60..=500, step 30;
+        razor_depth = 4, 1..=8, step 1;
+        nmp_base = 3, 2..=5, step 1;
+        nmp_divisor = 4, 2..=8, step 1;
+        /// Surplus over beta that buys one more ply of reduction.
+        nmp_surplus = 190, 80..=500, step 25;
+        /// Static surplus required per ply below the null move threshold.
+        nmp_margin = 18, 0..=60, step 5;
+        probcut_margin = 190, 80..=400, step 25;
+
+        // Move pruning.
+        lmp_base = 4, 1..=12, step 1;
+        /// Quiet moves allowed per squared depth, in percent.
+        lmp_scale = 90, 30..=250, step 14;
+        futility_base = 110, 20..=300, step 18;
+        futility_slope = 95, 30..=220, step 12;
+        see_quiet = 32, 8..=100, step 6;
+        see_capture = 105, 30..=250, step 14;
+        /// History below which a quiet move is skipped, per ply.
+        history_prune = 2900, 800..=8000, step 400;
+
+        // Reductions.
+        lmr_base = 760, 0..=2000, step 90;
+        /// Multiplies ln(depth) * ln(move number).
+        lmr_slope = 440, 200..=900, step 32;
+        lmr_cut_node = 1050, 0..=2500, step 130;
+        lmr_not_improving = 620, 0..=1600, step 100;
+        lmr_pv = 900, 0..=2000, step 110;
+        lmr_check = 900, 0..=2000, step 110;
+        lmr_killer = 900, 0..=2000, step 110;
+        lmr_tt_capture = 700, 0..=2000, step 110;
+        /// History units per ply of reduction.
+        lmr_history = 9500, 3000..=30000, step 1200;
+
+        // Extensions.
+        singular_margin = 22, 6..=60, step 4;
+        double_margin = 18, 0..=80, step 6;
+
+        // Histories.
+        bonus_slope = 165, 50..=400, step 20;
+        bonus_max = 1700, 500..=4000, step 170;
+        malus_slope = 190, 50..=500, step 24;
+        malus_max = 1500, 400..=4000, step 170;
+
+        // Ordering of quiet moves, in history units per centipawn.
+        merit_weight = 14, 0..=60, step 3;
+        escape_weight = 9, 0..=40, step 2;
+        pawn_reach_weight = 12, 0..=50, step 3;
+
+        // Quiescence.
+        delta_margin = 170, 60..=400, step 22;
+
+        // Correction history, weights in 1/128.
+        corr_pawn = 72, 0..=200, step 12;
+        corr_pieces = 64, 0..=200, step 12;
+    }
+}
+
+parameters! {
+    /// Time management, in percent unless noted.
+    pub mod tp in "time" {
+        /// Number of moves the remaining time is spread over.
+        horizon = 44, 15..=100, step 5;
+        /// Share of the increment that is counted on.
+        increment = 80, 30..=100, step 7;
+        /// Most of the remaining time one move may take.
+        max_share = 30, 10..=70, step 5;
+        /// Hard limit as a multiple of the planned time.
+        hard_ratio = 420, 150..=900, step 45;
+        /// Planned time when the best move has been stable for long.
+        stable = 62, 30..=100, step 6;
+        /// Planned time when the best move has just changed.
+        unstable = 150, 100..=300, step 14;
+        /// Extra time per pawn by which the score has dropped.
+        falling = 45, 0..=150, step 9;
+        /// Planned time if all effort went into the best move.
+        focused = 60, 20..=100, step 6;
+        /// Planned time if hardly any effort went into it.
+        scattered = 165, 100..=300, step 14;
+    }
+}

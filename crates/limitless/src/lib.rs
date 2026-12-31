@@ -1,4 +1,5 @@
 pub mod attacks;
+pub mod eval;
 pub mod few;
 pub mod geometry;
 pub mod graph;

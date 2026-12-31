@@ -190,6 +190,65 @@ pub struct Setup {
     pub fullmove: u32,
 }
 
+impl Setup {
+    fn map(&self, square: impl Fn(Square) -> Square) -> Setup {
+        let mut out = self.clone();
+        for p in &mut out.pieces {
+            p.at = square(p.at);
+        }
+        out.en_passant = self.en_passant.map(&square);
+        out
+    }
+
+    /// The same position somewhere else on the plane.
+    pub fn shifted(&self, dx: Coord, dy: Coord) -> Setup {
+        let mut out = self.map(|s| s.offset(dx, dy));
+        for p in &mut out.rules.promotion {
+            p.ranks.iter_mut().for_each(|r| *r += dy);
+        }
+        let b = &mut out.rules.border;
+        for (edge, d) in [
+            (&mut b.left, dx),
+            (&mut b.right, dx),
+            (&mut b.bottom, dy),
+            (&mut b.top, dy),
+        ] {
+            if edge.abs() < COORD_LIMIT {
+                *edge += d;
+            }
+        }
+        out
+    }
+
+    /// The same position seen in a mirror, left and right exchanged.
+    pub fn mirrored(&self) -> Setup {
+        let mut out = self.map(|s| Square::new(-s.x, s.y));
+        let b = self.rules.border;
+        out.rules.border.left = -b.right;
+        out.rules.border.right = -b.left;
+        out
+    }
+
+    /// The same position with the players exchanged: colours swapped and the
+    /// board turned upside down.
+    pub fn exchanged(&self) -> Setup {
+        let mut out = self.map(|s| Square::new(s.x, -s.y));
+        for p in &mut out.pieces {
+            p.piece = Piece::new(p.piece.kind(), p.piece.color().other());
+        }
+        out.turn = self.turn.other();
+        out.rules.wins.swap(0, 1);
+        out.rules.promotion.swap(0, 1);
+        for p in &mut out.rules.promotion {
+            p.ranks.iter_mut().for_each(|r| *r = -*r);
+        }
+        let b = self.rules.border;
+        out.rules.border.bottom = -b.top;
+        out.rules.border.top = -b.bottom;
+        out
+    }
+}
+
 #[derive(Clone)]
 pub struct Position {
     pub graph: Graph,
@@ -211,6 +270,8 @@ pub struct Position {
     lost_rights: Vec<Id>,
     /// Promotions worth considering per side, best first.
     promotions: [Vec<Kind>; 2],
+    /// Hash of the rules, for caches that outlive a game.
+    rules_key: u64,
     /// Bounding frame for packed moves, see [`Position::pack`].
     origin: Square,
 }
@@ -267,6 +328,7 @@ impl Position {
             game_plies: 0,
             lost_rights: Vec::new(),
             promotions: [0, 1].map(|c| sensible_promotions(&setup.rules.promotion[c].kinds)),
+            rules_key: zobrist::text(&format!("{:?}", setup.rules)),
             origin: Square::default(),
         };
         for p in &setup.pieces {
@@ -355,6 +417,12 @@ impl Position {
     #[inline(always)]
     pub fn key(&self) -> u64 {
         self.state.key
+    }
+
+    /// Hash of the rules this game is played by.
+    #[inline(always)]
+    pub fn rules_key(&self) -> u64 {
+        self.rules_key
     }
 
     /// Full-move number. A full move is complete when both sides have moved

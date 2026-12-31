@@ -1,0 +1,167 @@
+//! Invariances of the evaluation. None of these need to know what a good score
+//! is, only what must not change it.
+
+use limitless::eval::{Evaluator, weights};
+use limitless::movegen::Breadth;
+use limitless::piece::Color;
+use limitless::position::{Position, Setup};
+use limitless::rng::Rng;
+use limitless::variants;
+
+/// Positions from random play in all variants, and the random collection used
+/// for move generation.
+fn positions() -> Vec<Setup> {
+    let mut out = Vec::new();
+    let mut rng = Rng::new(99);
+    for v in variants::all() {
+        for _ in 0..4 {
+            let mut pos = Position::new(&v.setup()).unwrap();
+            for ply in 0..60 {
+                if pos.outcome().is_some() {
+                    break;
+                }
+                let moves = pos.legal_candidates(Breadth::Narrow);
+                // Prefer captures, so that games thin out and open up.
+                let captures: Vec<_> = moves.iter().copied().filter(|m| m.is_capture()).collect();
+                let mv = if !captures.is_empty() && rng.below(3) == 0 {
+                    *rng.pick(&captures)
+                } else {
+                    *rng.pick(&moves)
+                };
+                pos.play(mv);
+                if ply % 9 == 8 {
+                    out.push(pos.setup());
+                }
+            }
+        }
+    }
+    for line in include_str!("data/site_moves.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .step_by(3)
+    {
+        out.push(
+            limitless::icn::parse(line.split('\t').next().unwrap())
+                .unwrap()
+                .setup
+                .unwrap(),
+        );
+    }
+    out
+}
+
+fn eval(setup: &Setup) -> i32 {
+    let pos = Position::new(setup).unwrap_or_else(|e| panic!("{setup}: {e}"));
+    Evaluator::new().evaluate(&pos)
+}
+
+#[test]
+fn exchanging_the_players_changes_nothing_for_the_side_to_move() {
+    for s in positions() {
+        assert_eq!(eval(&s), eval(&s.exchanged()), "{s}");
+    }
+}
+
+#[test]
+fn mirroring_changes_nothing() {
+    for s in positions() {
+        assert_eq!(eval(&s), eval(&s.mirrored()), "{s}");
+    }
+}
+
+#[test]
+fn location_does_not_matter() {
+    for s in positions() {
+        // Even shifts keep the colour of all squares; the last is as far out as
+        // the engine goes.
+        for (dx, dy) in [
+            (2, 0),
+            (-1000, 5000),
+            (1 << 40, -(1 << 41)),
+            (1 << 58, 1 << 58),
+        ] {
+            if s.rules.border != limitless::rules::Border::NONE {
+                continue;
+            }
+            assert_eq!(eval(&s), eval(&s.shifted(dx, dy)), "shift {dx},{dy} of {s}");
+        }
+    }
+}
+
+#[test]
+fn caches_and_traces_agree_with_a_fresh_evaluation() {
+    let mut warm = Evaluator::new();
+    for s in positions() {
+        let pos = Position::new(&s).unwrap();
+        let fresh = eval(&s);
+        assert_eq!(warm.evaluate(&pos), fresh, "{s}");
+        assert_eq!(warm.evaluate(&pos), fresh, "second look at {s}");
+        let trace = warm.trace(&pos);
+        let white = trace.score(&weights::DEFAULT);
+        let from_trace = if pos.turn() == Color::White {
+            white
+        } else {
+            -white
+        };
+        assert_eq!(from_trace, fresh, "{s}");
+    }
+}
+
+#[test]
+fn symmetric_starts_are_level() {
+    for v in variants::all() {
+        let s = v.setup();
+        let (white, black) = (
+            eval(&s),
+            eval(&Setup {
+                turn: Color::Black,
+                ..s.clone()
+            }),
+        );
+        if v.code.starts_with("Omega") || v.code == "Pawn_Horde" {
+            continue;
+        }
+        // Only the right to move may favour anybody. Two starts are not
+        // perfectly symmetric.
+        let slack = if ["Space_Classic", "Pawndard"].contains(&v.code) {
+            60
+        } else {
+            0
+        };
+        assert!(
+            (white - black).abs() <= slack,
+            "{}: {white} {black}",
+            v.name
+        );
+        assert!((0..60).contains(&white) || slack > 0, "{}: {white}", v.name);
+    }
+}
+
+#[test]
+fn every_feature_occurs() {
+    let mut seen = vec![0u64; weights::COUNT];
+    let mut e = Evaluator::new();
+    for s in positions() {
+        let t = e.trace(&Position::new(&s).unwrap());
+        for (i, n) in seen.iter_mut().enumerate() {
+            *n += (t.counts[0][i] != 0 || t.counts[1][i] != 0) as u64;
+        }
+    }
+    for (i, &n) in seen.iter().enumerate() {
+        let name = weights::name(i);
+        // Royals and neutral pieces have no material value to count.
+        let never = [
+            "material[5]",
+            "material[18]",
+            "material[19]",
+            "material[20]",
+            "material[21]",
+        ];
+        if n == 0 && !never.contains(&name.as_str()) {
+            panic!(
+                "weight {name} never fires in {} positions",
+                positions().len()
+            );
+        }
+    }
+}

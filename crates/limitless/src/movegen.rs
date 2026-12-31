@@ -804,6 +804,41 @@ impl Position {
         }
     }
 
+    /// Whether slider `id` can reach some square in one move from which it would
+    /// have a clear view of `target`, and which satisfies `accept`.
+    pub fn any_crossing(
+        &self,
+        id: Id,
+        slides: u8,
+        target: Id,
+        accept: impl Fn(Square) -> bool,
+    ) -> bool {
+        let from = self.node(id).at;
+        let t_at = self.node(target).at;
+        for move_axis in axes_of(slides) {
+            let (lo, hi) = self.free_range(id, move_axis);
+            for view_axis in axes_of(slides) {
+                if view_axis == move_axis {
+                    continue;
+                }
+                let Some(p) = Self::crossing(from, move_axis, view_axis, line_key(view_axis, t_at))
+                else {
+                    continue;
+                };
+                let t = along(move_axis, p);
+                if t <= lo || t >= hi || p == from || p == t_at || !self.rules.border.contains(p) {
+                    continue;
+                }
+                let (tlo, thi) = self.free_range(target, view_axis);
+                let v = along(view_axis, p);
+                if tlo < v && v < thi && accept(p) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Squares that control a line next to an enemy royal without giving check.
     #[inline(always)]
     fn fence_squares(
