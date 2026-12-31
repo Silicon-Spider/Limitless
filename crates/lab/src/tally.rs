@@ -196,6 +196,11 @@ impl Tally {
                 t.upper()
             );
         }
+        // Whoever is watching can save the time for a test that will be void.
+        let faults: u64 = self.faults.iter().flat_map(|f| f.values()).sum();
+        if faults > 0 {
+            let _ = write!(out, "  FAULTS {faults}");
+        }
         out
     }
 
@@ -618,6 +623,7 @@ mod tests {
             panic!("20 time losses in 40 games are too many");
         };
         assert_eq!(why, "21 time losses in 842 games (new 0, base 21)");
+        assert!(late.line(None).ends_with("  FAULTS 21") && !t.line(None).contains("FAULTS"));
         // An engine that has to be killed has a problem of another kind.
         let mut silent = t.clone();
         silent.add(&pair(400, "Core", [2, 2], Some(FaultKind::Silent)));

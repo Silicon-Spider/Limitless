@@ -729,6 +729,10 @@ mod tests {
         assert_eq!(pair(lost, game(1, b)).score(), Some(2));
         let crashed = game(0, w).lost_by(1, FaultKind::Crash, "gone".into());
         assert_eq!(pair(crashed, game(1, b)).score(), None);
+        // Half a pair is no pair, whoever has won it.
+        let mut half = pair(game(0, w), game(1, b));
+        half.games.pop();
+        assert_eq!(half.score(), None);
     }
 
     #[test]

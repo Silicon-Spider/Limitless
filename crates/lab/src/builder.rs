@@ -8,10 +8,12 @@
 //! all the second time.
 
 use crate::engine::{HANDSHAKE_TIMEOUT, Process};
+use crate::run::claim;
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A ready-to-run engine binary.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,7 +73,9 @@ pub fn resolve(spec: &str, features: &str) -> Result<Binary, String> {
         ])?
         .is_empty();
         let label = format!("{commit}{}", if dirty { "+changes" } else { "" });
-        let built = build(&root, &root.join("runs/build"), &label, features)?;
+        let target = root.join("runs/build");
+        let _reserved = reserve(&target)?;
+        let built = build(&root, &target, &label, features)?;
         // Copy it, so that later builds do not change an engine that is playing.
         let hash = file_hash(&built)?;
         let dir = root.join(format!("runs/bin/worktree-{hash:016x}{suffix}"));
@@ -95,11 +99,18 @@ pub fn resolve(spec: &str, features: &str) -> Result<Binary, String> {
     let key = limitless::zobrist::text(&key);
     let dir = root.join(format!("runs/bin/{key:016x}{suffix}"));
     let cached = dir.join("limitless");
+    let binary = Binary {
+        path: cached.to_string_lossy().into_owned(),
+        label: short.clone(),
+    };
     if cached.is_file() {
-        return Ok(Binary {
-            path: cached.to_string_lossy().into_owned(),
-            label: short,
-        });
+        return Ok(binary);
+    }
+    let target = root.join("runs/build");
+    let _reserved = reserve(&target)?;
+    // Somebody else may have built it while we were waiting.
+    if cached.is_file() {
+        return Ok(binary);
     }
     eprintln!("building {spec} ({short})...");
     let tree = root.join(format!("runs/worktree-{short}-{}", std::process::id()));
@@ -107,13 +118,31 @@ pub fn resolve(spec: &str, features: &str) -> Result<Binary, String> {
     git(&[
         "worktree", "add", "--detach", "--quiet", &tree_text, &commit,
     ])?;
-    let built =
-        build(&tree, &root.join("runs/build"), &short, features).and_then(|b| install(&b, &dir));
+    let built = build(&tree, &target, &short, features).and_then(|b| install(&b, &dir));
     // Remove the checkout whether or not the build worked.
     let removed = git(&["worktree", "remove", "--force", &tree_text]);
-    let path = built?;
+    built?;
     removed?;
-    Ok(Binary { path, label: short })
+    Ok(binary)
+}
+
+/// Reserves the folder for build products until the file is closed. Cargo does the
+/// same, but only until it is done. The finished engine has the same name every
+/// time, so it has to be copied away before somebody else builds another one.
+fn reserve(target: &Path) -> Result<File, String> {
+    let path = target.join("lab.lock");
+    let error = |e: std::io::Error| format!("cannot use {}: {e}", path.display());
+    std::fs::create_dir_all(target).map_err(error)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(error)?;
+    while !claim(&file) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(file)
 }
 
 fn build(source: &Path, target: &Path, label: &str, features: &str) -> Result<PathBuf, String> {

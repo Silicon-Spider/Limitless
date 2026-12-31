@@ -10,6 +10,7 @@ use crate::openings::Opening;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// One pair to be played.
 #[derive(Clone, Debug)]
@@ -94,7 +95,7 @@ impl Pool<'_> {
                 running += give(q) as usize;
             }
             while running > 0 {
-                let message = inbox.recv_timeout(std::time::Duration::from_millis(200));
+                let message = inbox.recv_timeout(Duration::from_millis(200));
                 if was_interrupted() {
                     stop.store(true, Ordering::Relaxed);
                 }
@@ -155,15 +156,23 @@ impl Pool<'_> {
             opening: task.opening.clone(),
             games: Vec::new(),
         };
-        // An engine that dies while everything is being stopped did not crash;
-        // it was stopped, too.
-        let stopped = || stop.load(Ordering::Relaxed) || was_interrupted();
+        // An engine that dies because the system is shut down did not crash. It may
+        // even be told before we are, so give the message a moment to arrive.
+        let shutdown = |patience: Duration| {
+            let start = Instant::now();
+            while !was_interrupted() && start.elapsed() < patience {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            was_interrupted()
+        };
+        const MOMENT: Duration = Duration::from_millis(500);
         for white in [task.first_white, 1 - task.first_white] {
             let ready = match engines {
                 Some(e) => e,
                 None => match self.start(id, stop) {
                     Ok(e) => engines.insert(e),
-                    Err(_) if stopped() => return None,
+                    Err((_, EngineError::Interrupted)) => return None,
+                    Err(_) if shutdown(MOMENT) => return None,
                     Err((engine, error)) => {
                         let detail = error.to_string();
                         pair.games.push(failed_start(white, engine, detail));
@@ -179,7 +188,11 @@ impl Pool<'_> {
             }
             let game = play_game(ready, &task.opening, white, self.game, stop)?;
             let fault = game.fault.as_ref().map(|f| f.kind);
-            if fault.is_some() && stopped() {
+            let patience = match fault {
+                Some(FaultKind::Crash) => MOMENT,
+                _ => Duration::ZERO,
+            };
+            if fault.is_some() && shutdown(patience) {
                 return None;
             }
             pair.games.push(game);
@@ -223,7 +236,6 @@ mod tests {
     use super::*;
     use crate::engine::Script;
     use crate::game::{Adjudication, TimeControl};
-    use std::time::Duration;
 
     fn game() -> GameConfig {
         GameConfig {

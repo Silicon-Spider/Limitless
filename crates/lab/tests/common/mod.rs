@@ -18,7 +18,7 @@ use json::Json;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -136,12 +136,28 @@ impl Room {
     }
 
     pub fn lab_words(&self, preparation: &str, words: &[&str]) -> Outcome {
+        self.run(preparation, words, false)
+    }
+
+    /// Runs the program like a shell with job control does, as a process group of
+    /// its own. The terminal sends the signal of Ctrl-C to all processes of such a
+    /// group.
+    pub fn lab_in_terminal(&self, args: &str) -> Outcome {
+        let words: Vec<&str> = args.split_whitespace().collect();
+        self.run(":", &words, true)
+    }
+
+    fn run(&self, preparation: &str, words: &[&str], own_group: bool) -> Outcome {
         let n = self.runs.fetch_add(1, Ordering::Relaxed);
         let output = self.path(&format!("output-{n}.txt"));
         let file = File::create(&output).unwrap();
         let (name, value) = self.tag.split_once('=').unwrap();
         let start = Instant::now();
-        let mut child = Command::new("sh")
+        let mut command = Command::new("sh");
+        if own_group {
+            command.process_group(0);
+        }
+        let mut child = command
             .args(["-c", &format!("{preparation}; exec \"$0\" \"$@\""), LAB])
             .args(words)
             .current_dir(&self.dir)
@@ -223,6 +239,11 @@ impl Room {
             assert!(before.is_none(), "{run} has pair {number} twice");
         }
         pairs
+    }
+
+    /// The verdict of a run as it is on record.
+    pub fn verdict(&self, run: &str) -> String {
+        text(&self.json(&format!("{run}/result.json")), "verdict").to_string()
     }
 
     /// The result of a run without what may differ between equal runs.

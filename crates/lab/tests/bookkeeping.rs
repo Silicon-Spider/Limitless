@@ -59,8 +59,7 @@ fn play_in_pieces(
         assert!(outcome.took < Duration::from_secs(30), "it took a rest");
         if code == 130 {
             outcome.expect(130, &["INTERRUPTED", "--resume --out pieces"]);
-            let verdict = room.json("pieces/result.json");
-            assert_eq!(text(&verdict, "verdict"), "interrupted");
+            assert_eq!(room.verdict("pieces"), "interrupted");
         }
     }
     panic!("the run does not get anywhere");
@@ -84,6 +83,17 @@ fn a_run_interrupted_by_ctrl_c_continues_where_it_was() {
     );
     assert!(play_in_pieces(&room, MATCH, |_| ":".into(), 130) > 3);
     assert_same_run(&room, "whole", "pieces");
+    // A terminal tells all processes of the job at once.
+    fs::remove_dir_all(room.path("pieces")).unwrap();
+    room.engine(
+        "restless",
+        &["lose:20", "run:kill -INT -$RUNNER@game=5@move=2"],
+    );
+    let run = format!("{MATCH} --new restless --base base --out pieces {CHESS}");
+    room.lab_in_terminal(&run).expect(130, &["INTERRUPTED"]);
+    room.lab(&format!("{run} --resume --concurrency 40"))
+        .expect(0, &["Match complete."]);
+    assert_same_run(&room, "whole", "pieces");
     // Nobody wants to wait for an engine that is thinking, let alone hanging.
     fs::remove_dir_all(room.path("pieces")).unwrap();
     let signal = "run:kill -TERM $RUNNER@game=5@move=2";
@@ -105,6 +115,21 @@ fn an_interrupted_test_comes_to_the_same_decision() {
     assert_eq!(room.result("whole"), room.result("pieces"));
 }
 
+/// When the system goes down, all processes are told to stop, and an engine may be
+/// the first one to do so. That is not a crash, which would ruin the run.
+#[test]
+fn an_engine_that_is_stopped_before_us_has_not_crashed() {
+    let room = Room::new("shutdown");
+    undisturbed(&room, MATCH);
+    let signal = "run:(sleep 0.05; kill -TERM $RUNNER) 2>/dev/null &@game=5@move=2";
+    for end in ["crash@game=5@move=2", "exit:7@on=ucinewgame@game=6"] {
+        let _ = fs::remove_dir_all(room.path("pieces"));
+        room.engine("restless", &["lose:20", signal, end]);
+        assert!(play_in_pieces(&room, MATCH, |_| ":".into(), 130) > 3);
+        assert_same_run(&room, "whole", "pieces");
+    }
+}
+
 /// The engines hang in the end, so somebody has to take them along.
 #[test]
 fn a_run_that_was_killed_continues_where_it_was() {
@@ -120,7 +145,7 @@ fn a_run_that_was_killed_continues_where_it_was() {
     assert_same_run(&room, "whole", "pieces");
 }
 
-/// A limit for the size of files ends the program in the middle of a line, once
+/// A limit for the size of files stops the program in the middle of a line, once
 /// by a signal and once by an error like that of a full disk.
 #[test]
 fn half_a_line_in_the_log_does_no_harm() {
@@ -136,15 +161,60 @@ fn half_a_line_in_the_log_does_no_harm() {
     };
     const SIGXFSZ: i32 = 25;
     assert!(play_in_pieces(&room, MATCH, limit, -SIGXFSZ) > 3);
-    assert!(cuts.get() > 3, "only {} lines were cut", cuts.get());
+    // Now and then the limit happens to be at the end of a line.
+    assert!(cuts.get() > 1, "only {} lines were cut", cuts.get());
     assert_same_run(&room, "whole", "pieces");
 
+    // Who gets an error can still take the half line back. Otherwise the next one
+    // would be attached to it.
     fs::remove_dir_all(room.path("pieces")).unwrap();
     let limit = |round: usize| format!("trap '' XFSZ; {}", limit(round));
     cuts.set(0);
     assert!(play_in_pieces(&room, MATCH, limit, 4) > 3);
-    assert!(cuts.get() > 3, "only {} lines were cut", cuts.get());
+    assert_eq!(cuts.get(), 0, "half a line was left behind");
     assert_same_run(&room, "whole", "pieces");
+}
+
+/// If somebody asks for fewer games than before, the run is still the beginning of
+/// the schedule and has no gaps.
+#[test]
+fn a_run_that_gets_shorter_has_no_gaps() {
+    let room = Room::new("shorter");
+    two_engines(&room, 20, 40);
+    let run = format!("--new new --base base {CHESS} --seed 5");
+    for (n, (command, step, first)) in [
+        ("match", 1, 0),
+        ("sprt --bounds 0,1", 1, 0),
+        ("match --shard 2/3 --from 4", 3, 5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (whole, gaps) = (format!("whole{n}"), format!("gaps{n}"));
+        let run = format!("{command} {run}");
+        let code = if command.starts_with("sprt") { 2 } else { 0 };
+        room.lab(&format!("{run} --max-games 16 --out {whole}"))
+            .expect(code, &["Games  16"]);
+        // A longer run, interrupted when some of its games were not finished.
+        room.lab(&format!("{run} --max-games 40 --out {gaps}"))
+            .expect(code, &["Games  40"]);
+        let log = room.read(&format!("{gaps}/pairs.jsonl"));
+        let missing = [3, 7, 9, 12].map(|k| format!("{{\"pair\":{},", first + step * k));
+        let lines = log.split_inclusive('\n');
+        let rest = lines.filter(|l| !missing.iter().any(|m| l.starts_with(m)));
+        room.write(&format!("{gaps}/pairs.jsonl"), &rest.collect::<String>());
+        room.lab(&format!("{run} --max-games 16 --out {gaps} --resume"))
+            .expect(code, &["Resuming after 16 pairs."]);
+        // The first eight pairs are there, and those that nobody asked for now are
+        // still missing.
+        let pairs = room.pairs(&gaps);
+        let found: Vec<u64> = pairs.keys().map(|i| (i - first) / step).collect();
+        let expected: Vec<u64> = (0..20).filter(|k| ![9, 12].contains(k)).collect();
+        assert_eq!(found, expected);
+        for (i, pair) in room.pairs(&whole) {
+            assert_eq!(pairs[&i], pair);
+        }
+    }
 }
 
 #[test]
@@ -228,6 +298,52 @@ fn no_pair_is_counted_twice() {
         .expect(4, &["a already contains a run"]);
     assert_eq!(room.read("a/pairs.jsonl"), before);
     room.lab("merge").expect(4, &["merge needs"]);
+}
+
+/// Time losses of one machine do not become harmless because the other ones had
+/// none.
+#[test]
+fn a_part_that_is_void_makes_the_whole_void() {
+    let room = Room::new("void-part");
+    two_engines(&room, 20, 40);
+    let run = format!("match --new new --base base {CHESS} --max-games 20");
+    for i in [1, 2] {
+        room.lab(&format!("{run} --out part{i} --shard {i}/2"))
+            .expect(0, &[]);
+    }
+    // Five of twenty games lost on time. The other part gets much longer.
+    let log = room.read("part1/pairs.jsonl");
+    let fault = r#""fault":{"engine":0,"kind":"time loss","detail":"used 9 ms of 1 ms"},"white":"#;
+    let late: Vec<String> = log
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            if i < 5 {
+                l.replacen("\"white\":", fault, 1)
+            } else {
+                l.into()
+            }
+        })
+        .collect();
+    room.write("part1/pairs.jsonl", &(late.join("\n") + "\n"));
+    let line = room
+        .read("part2/pairs.jsonl")
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    let (_, rest) = line.split_once(',').unwrap();
+    let many: Vec<String> = (0..400)
+        .map(|i| format!("{{\"pair\":{},{rest}\n", 2 * i + 1))
+        .collect();
+    room.write("part2/pairs.jsonl", &many.concat());
+    room.lab("merge part2").expect(0, &["Games  800"]);
+    let text = "in part1, 5 time losses in 20 games (new 5, base 0)";
+    room.lab("merge part1 part2 --out both").expect(
+        3,
+        &["Games  820", "FAULT  new: 5 x time loss", "VOID: ", text],
+    );
+    assert_eq!(room.verdict("both"), "void");
 }
 
 /// Merging and continuing refuse to mix what does not belong together.
@@ -512,6 +628,21 @@ fn verdicts_and_exit_codes() {
         ("void", "void"),
     ];
     assert_eq!(entries, expected.map(|(a, b)| (a.into(), b.into())));
+
+    // Looking at a result once more is not another test, but more games are.
+    let known = "This result is in ledger.jsonl already.";
+    room.lab(&format!(
+        "sprt --new new --base base {options} --name good --out good --resume"
+    ))
+    .expect(0, &["PASS: ", known]);
+    room.lab("merge good --ledger ledger.jsonl")
+        .expect(0, &["PASS: ", known]);
+    assert_eq!(room.read("ledger.jsonl"), ledger);
+    room.lab(&format!(
+        "sprt --new equal --base base {options} --name even --out even --max-games 44 --resume"
+    ))
+    .expect(2, &["Games  44"]);
+    assert_eq!(room.read("ledger.jsonl").lines().count(), 5);
 }
 
 /// Without a clock, a repeated opening gives the same games again. They must not
@@ -614,6 +745,9 @@ fn tests_of_nothing_are_refused() {
     // One that differs only in some variants, and one without a benchmark.
     room.engine("c", &["bench:Chess=10,Core=21"]);
     run("c", "a", "", "core").expect(0, &["The change affects only: Core"]);
+    // It may also know other variants.
+    room.engine("e", &["bench:Chess=10,New=5,Core=21"]);
+    run("e", "a", "", "more").expect(0, &["The change affects only: New, Core\n"]);
     room.engine("d", &[]);
     run("d", "a", "", "unknown").expect(0, &["Match complete."]);
     assert!(!room.path("no").exists());
@@ -716,6 +850,10 @@ fn mistakes_in_the_command_are_reported_before_anything_happens() {
         (
             format!("match {run} --max-games 2 --pin=no"),
             "--pin takes no value",
+        ),
+        (
+            format!("match {run} --max-games 2 --seed 9007199254740993"),
+            "--seed: 9007199254740993 is too large",
         ),
         (
             format!("match {run} --max-games 2 stray"),

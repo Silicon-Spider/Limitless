@@ -422,6 +422,9 @@ impl<'a> Engine<'a> {
         };
         let failure = |e: EngineError| match e {
             EngineError::Interrupted => e,
+            EngineError::Protocol(problem) => {
+                EngineError::Start(format!("{}: {problem}", config.path))
+            }
             _ => EngineError::Start(format!("{}: no UCI handshake ({e})", config.path)),
         };
         let known = engine.handshake().map_err(failure)?;
@@ -460,12 +463,18 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Waits until the engine has processed everything sent so far.
+    /// Waits until the engine has processed everything sent so far. Fails if it
+    /// did not understand all of it.
     pub fn sync(&mut self) -> Result<(), EngineError> {
         self.process.send("isready")?;
         let start = Instant::now();
-        while self.process.line(start, HANDSHAKE_TIMEOUT)?.1 != "readyok" {}
-        Ok(())
+        loop {
+            let (_, line) = self.process.line(start, HANDSHAKE_TIMEOUT)?;
+            if line == "readyok" {
+                return Ok(());
+            }
+            check_complaint(&line)?;
+        }
     }
 
     pub fn set_option(&mut self, name: &str, value: &str) -> Result<(), EngineError> {
@@ -506,10 +515,21 @@ impl<'a> Engine<'a> {
                 }
                 return Ok(reply);
             }
+            check_complaint(&line)?;
             if line.starts_with("info ") {
                 parse_info(&line, &mut reply);
             }
         }
+    }
+}
+
+/// Our engine says `info string error: ...` about a command that it cannot follow,
+/// for example an option with an impossible value, and then goes on without it.
+/// Whatever it plays after that is not what the match is about.
+fn check_complaint(line: &str) -> Result<(), EngineError> {
+    match line.strip_prefix("info string error: ") {
+        Some(problem) => Err(EngineError::Protocol(shorten(problem, 500))),
+        None => Ok(()),
     }
 }
 
@@ -671,6 +691,33 @@ mod tests {
             panic!("the option was accepted");
         };
         assert!(text.ends_with("there is no option \"Hush\""), "{text}");
+    }
+
+    /// An engine that goes on after such a message does something else than it was
+    /// told.
+    #[test]
+    fn complaints_of_an_engine_are_heard() {
+        let script = Script::new(
+            r#"
+while read -r line; do
+  case "$line" in
+    uci) echo "option name Hash type spin"; echo "uciok";;
+    setoption*) echo "info string error: option Hash needs a number";;
+    isready) echo "readyok";;
+    quit) exit 0;;
+  esac
+done"#,
+        );
+        let Err(EngineError::Start(text)) = start(&script, "Hash", &NEVER) else {
+            panic!("the option was accepted");
+        };
+        assert!(text.ends_with(".sh: option Hash needs a number"), "{text}");
+        let mut e = with_go(r#"echo "info string error: no such move"; echo "bestmove 1,2>1,3""#);
+        let complaint = EngineError::Protocol("no such move".into());
+        assert_eq!(e.go("x", "depth 1", LONG), Err(complaint));
+        // Other remarks are nobody's business.
+        let mut e = with_go(r#"echo "info string errors: none"; echo "bestmove 1,2>1,3""#);
+        assert!(e.go("x", "depth 1", LONG).is_ok());
     }
 
     #[test]

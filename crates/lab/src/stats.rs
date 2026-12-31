@@ -508,7 +508,7 @@ mod tests {
     /// Reference values computed by an independent solver written from the
     /// published definitions. Columns: pair counts, bounds, LLR (normalised),
     /// LLR (logistic), Elo ± error, nElo ± error. The first four rows are also
-    /// results that another project published for real matches.
+    /// results that the Apeiron project published for real matches.
     #[test]
     fn reference_values() {
         type Row = (

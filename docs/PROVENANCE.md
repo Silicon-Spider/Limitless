@@ -18,14 +18,25 @@ Work was split in two steps:
 
 1. **Notes.** The projects were studied and described in prose: which ideas they
    use, what their published test results say about them, which mistakes they
-   report. The notes contain no code, no identifiers and no tuned constants.
+   report. The notes about Apeiron contain no code, no identifiers and none of the
+   tuned numbers of its search and evaluation. The notes about the website also contain what is needed to talk to it
+   and to agree with it: the fields of its engine messages, its numbers for pieces,
+   and the list of its practice positions.
 2. **Implementation.** The code here was written from those notes, from the
    projects' public documentation and from general literature, without the
    source of either project at hand.
 
 The website's rules code was also run as a *black box*: positions in, legal moves
-out. The files in `crates/limitless/tests/data` that say so are such outputs,
-produced for positions generated here.
+and verdicts out. The files in `crates/limitless/tests/data` that say so are such
+outputs. Most of the positions in them were generated here; `variant_perft.txt` uses
+the starting positions of the variants.
+
+When everything was finished, a separate reviewer who had both projects at hand
+compared them with this repository, by fingerprints of the token sequences and by
+reading the central parts side by side. No function, algorithm or tuned table was
+found to be copied or translated. The longest common run of tokens is a well-known
+random number generator (SplitMix64). What the review did find, the order of two
+lists of facts and some overstatements on this page, has been corrected.
 
 ## Ideas taken from Apeiron
 
@@ -48,6 +59,13 @@ its documentation or from the notes about it:
   measure that skill.
 * Matches in which many settings are chosen at random at once, analysed by
   regression ("factor matches" here).
+* Tools: caching engines by the content of their source, refusing to test two
+  identical engines, and using the games of tests as training data.
+
+Two ideas were worked out here independently, but Apeiron had them before: a slider
+should go where another piece comes into view along a different line, and the room of
+a lone king can be measured by letting it walk within a window. The
+implementations have nothing in common.
 
 Where the notes reported a mistake that had to be corrected later, such as
 counting unfinished games as draws or judging a sequential test in order of
@@ -58,13 +76,14 @@ arrival, Limitless tries to avoid it by design.
 * The board is a graph in which every piece links to its nearest neighbours, kept
   up to date by linking and unlinking (`graph.rs`), instead of tiles, bit masks
   and sorted lists.
-* Quiet slider moves are chosen exactly, from first principles: those squares from
-  which another piece comes into view along a different line (`slides.rs`). There
-  are no caps by distance and no cached candidate lists.
+* The squares for quiet slider moves are computed exactly at every node, from the
+  links alone (`slides.rs`). There are no caps by distance and no cached candidate
+  lists that could be out of date.
 * Positions are hashed relative to their own centre, so play does not depend on
   where on the plane a game takes place, however far out (`zobrist.rs`).
-* The room of a lone king is measured by letting it walk, which treats walls,
-  borders, leapers and bishops alike (`eval/mod.rs`, `Roam`).
+* The room of a lone king replaces nearly all special knowledge about mating it:
+  walls, borders, leapers and bishops are all just squares that it cannot enter
+  (`eval/hunt.rs`).
 * The evaluation is linear in its weights throughout, so one fit covers all of it.
 * The test tools (`crates/lab`) are an independent design: an external referee
   with its own clock, complete records of every game, a schedule fixed in
@@ -74,8 +93,9 @@ arrival, Limitless tries to avoid it by design.
 
 * Principal variation search, transposition tables, null move, late-move
   reductions, history heuristics, correction history, singular extensions, lazy
-  SMP and so on are common knowledge in chess programming. Ideas of this kind
-  were taken from general descriptions, not from anyone's code.
+  SMP and so on are common knowledge in chess programming. Many of them took their
+  present form in Stockfish. They were written from general knowledge of the
+  techniques, not from anyone's code.
 * Linking and unlinking list nodes so that the operation can be undone: H.
   Hitotumatu and K. Noshita (1979), made popular by D. Knuth as "dancing links".
 * Sequential tests: A. Wald; the generalised likelihood ratio for game results
@@ -88,10 +108,24 @@ arrival, Limitless tries to avoid it by design.
 
 ## Rules, notation and variants
 
-The rules, Infinite Chess Notation and the starting positions of the variants are
-those of infinitechess.org, where the variants are published and their designers
-credited. The positions in `variants.txt` are facts about games people play; the
-arrangements remain the work of their designers.
+The rules are those of infinitechess.org, and the engine has to agree with them to
+the letter. That includes facts that look like code: which material counts as a draw,
+in which order endings are tested, how they are called.
+
+The notation, ICN, was designed by Andreas Tsevas, whose
+[specification](https://github.com/tsevasa/infinite-chess-notation) is in the public
+domain. Its example game appears in the tests.
+
+The variants are published on infinitechess.org. `variants.txt` lists where the
+pieces stand and under which rules the variants are played, in an order of its own.
+The arrangements are the work of their designers. The website names Andreas Tsevas
+(Core, Space, Space Classic, Confined Classical), V. Reinhart (Chess on an Infinite
+Plane), Inaccessible Cardinal (Pawn Horde, Knightline), Clicktuck Suskriberz
+(Abundance), SexyLexi (Pawndard, Classical+) and cycy98 (Knighted Chess), and
+further people for the Omega showcases.
+
+The armies that `lab mates` sets against a lone king are those of the website's
+practice mode.
 
 ## Licence
 

@@ -36,10 +36,6 @@ fn faults(room: &Room, run: &str) -> Vec<(u64, String, String, String, usize)> {
     found
 }
 
-fn verdict(room: &Room, run: &str) -> String {
-    text(&room.json(&format!("{run}/result.json")), "verdict").to_string()
-}
-
 /// Checks a run that was ruined in the first pair.
 #[track_caller]
 fn ruined(room: &Room, outcome: &Outcome, engine: usize, kind: &str, detail: &str) {
@@ -215,6 +211,18 @@ fn a_silent_engine_loses_and_is_replaced() {
     assert_eq!(wdl, [Some(0), Some(5), Some(1)]);
 }
 
+/// How long an engine is waited for depends on its own clock, not on that of the
+/// opponent.
+#[test]
+fn patience_goes_by_the_clock_of_the_silent_engine() {
+    let room = Room::new("patience");
+    let options = "--book book.txt --variants Chess --tc 1+0 --base-tc 300+0 --margin 0 --force \
+                   --max-games 2 --concurrency 1";
+    let outcome = play(&room, 0, &["hang@move=1@once=mark"], options);
+    outcome.expect(0, &["FAULT  new: 1 x no answer"]);
+    assert_eq!(faults(&room, "run")[0].2, "no answer within 6.0 s");
+}
+
 #[test]
 fn a_second_silent_game_ends_the_run() {
     let room = Room::new("silent-twice");
@@ -222,7 +230,7 @@ fn a_second_silent_game_ends_the_run() {
     let options = format!("{TIMED} --max-games 400 --concurrency 2");
     let outcome = play(&room, 1, &habits, &options);
     outcome.expect(3, &["VOID: no answer in 2 games (new 0, base 2)"]);
-    assert_eq!(verdict(&room, "run"), "void");
+    assert_eq!(room.verdict("run"), "void");
     assert!(room.log("run").len() < 200, "the run went on for no reason");
 }
 
@@ -321,7 +329,7 @@ fn late_answers_lose_games_and_too_many_ruin_the_run() {
 
     let outcome = play(&room, 1, &["wait:2500@move=2"], &options);
     outcome.expect(3, &["VOID: 8 time losses in 8 games (new 0, base 8)"]);
-    assert_eq!(verdict(&room, "run"), "void");
+    assert_eq!(room.verdict("run"), "void");
 }
 
 #[test]
@@ -369,6 +377,15 @@ fn options_and_limits_reach_the_right_engine() {
         "match --new a --base b --out typo {game} --tc nodes=5 --base-option Habbit=illegal"
     ));
     outcome.expect(3, &["engine base", "there is no option \"Habbit\""]);
+    // The same goes for a value that the engine cannot use.
+    room.engine("real", &["real"]);
+    let outcome = room.lab(&format!(
+        "match --new real --base b --out value {game} --tc nodes=5 --new-option Hash=64MB"
+    ));
+    outcome.expect(
+        3,
+        &["engine new", "option Hash needs a number, got \"64MB\""],
+    );
 
     // Time odds: every engine has its own clock, and knows the other one's.
     for name in ["a.log", "b.log"] {
@@ -420,4 +437,31 @@ fn a_misleading_engine_does_not_win_by_claiming_to() {
         &format!("{options} --max-plies 6"),
     )
     .expect(0, &["+0 =40 -0", "Maximum moves reached 40"]);
+}
+
+/// With `--pin`, both engines of a game share a processor and leave the others
+/// alone.
+#[test]
+#[cfg(target_os = "linux")]
+fn engines_can_be_tied_to_a_processor() {
+    let room = Room::new("pinned");
+    let ask = "run:grep Cpus_allowed_list: /proc/self/status >>processors@move=1";
+    room.engine("new", &[ask]);
+    room.engine("base", &[ask, "seed:1"]);
+    let run = format!("match --new new --base base --max-games 4 {CHESS} --concurrency 1");
+    let asked = |options: &str| {
+        let _ = std::fs::remove_file(room.path("processors"));
+        room.lab(&format!("{run} {options}"))
+            .expect(0, &["Match complete."]);
+        let answers = room.read("processors");
+        let mut answers: Vec<String> = answers.lines().map(String::from).collect();
+        assert_eq!(answers.len(), 8);
+        answers.dedup();
+        answers
+    };
+    let free = asked("--out free");
+    // Somebody may have restricted ourselves.
+    if free[0].contains("\t0-") {
+        assert_eq!(asked("--pin --out pinned"), ["Cpus_allowed_list:\t0"]);
+    }
 }

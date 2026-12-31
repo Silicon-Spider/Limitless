@@ -10,8 +10,8 @@
   "llr": "natural logarithm; positive favours elo1",
   "tolerance": "use relative 1e-6 (absolute 1e-9 near zero); a careful f64 implementation reaches about 1e-10",
   "exact": "generalised log-likelihood ratio with constrained maximum-likelihood distributions",
-  "log_ratio": "N2 approximation of stats.md",
-  "normal": "N1 approximation of stats.md"
+  "log_ratio": "approximation n/2 * ln of the ratio of the variances about the two hypotheses",
+  "normal": "approximation by a normal distribution with the observed variance"
  },
  "constants": {
   "ln10": 2.302585092994046,
@@ -2277,7 +2277,7 @@
   },
   {
    "id": "published_19",
-   "source": "published result of another infinite-chess engine, quoted from the sibling report ideas-testing.md",
+   "source": "match result published by the Apeiron project in a commit message",
    "counts": [79, 530, 1779, 525, 89],
    "elo0": 0.0,
    "elo1": 5.0,
@@ -2288,7 +2288,7 @@
   },
   {
    "id": "published_20",
-   "source": "published result of another infinite-chess engine, quoted from the sibling report ideas-testing.md",
+   "source": "match result published by the Apeiron project in a commit message",
    "counts": [147, 484, 1086, 568, 200],
    "elo0": 0.0,
    "elo1": 5.0,
@@ -2299,7 +2299,7 @@
   },
   {
    "id": "published_21",
-   "source": "published result of another infinite-chess engine, quoted from the sibling report ideas-testing.md",
+   "source": "match result published by the Apeiron project in a commit message",
    "counts": [26, 149, 490, 254, 71],
    "elo0": 0.0,
    "elo1": 5.0,
@@ -2310,7 +2310,7 @@
   },
   {
    "id": "published_22",
-   "source": "published result of another infinite-chess engine, quoted from the sibling report ideas-testing.md",
+   "source": "match result published by the Apeiron project in a commit message",
    "counts": [273, 234, 709, 259, 275],
    "elo0": -10.0,
    "elo1": 0.0,

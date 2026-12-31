@@ -56,6 +56,10 @@
 //! seed:<n>           other random numbers
 //! bench:<list>       has a benchmark with these results, e.g. `Chess=10,Core=25`
 //! log:<file>         writes down every command it receives
+//! tunable:<list>     has parameters, each given by name, default, smallest and
+//!                    largest value and step, e.g. `lose/40/0/100/20,idle/5/0/9/1`.
+//!                    A parameter with the name of a habit is the value of that
+//!                    habit; others have no effect
 //! ```
 //!
 //! Habits can also be acquired with `setoption name Habit value <habit>`. With
@@ -73,9 +77,9 @@ use std::io::{BufRead, Write};
 use std::process::{Command, Stdio, exit};
 use std::time::Duration;
 
-const KNOWN: [&str; 19] = [
+const KNOWN: [&str; 20] = [
     "hang", "exit", "crash", "panic", "close", "wait", "flood", "chatter", "noise", "stderr",
-    "run", "illegal", "say", "score", "random", "lose", "seed", "bench", "log",
+    "run", "illegal", "say", "score", "random", "lose", "seed", "bench", "log", "tunable",
 ];
 const CONDITIONS: [&str; 5] = ["on", "game", "move", "opening", "once"];
 
@@ -183,6 +187,22 @@ impl Fake {
         match Habit::parse(habit) {
             Ok(h) => self.habits.push(h),
             Err(e) => usage(&e),
+        }
+    }
+
+    /// Names of the parameters, and the numbers that describe them.
+    fn parameters(&self) -> Vec<(String, String)> {
+        let list = self.trait_of("tunable").map_or("", |h| &h.value);
+        let entries = list.split(',').filter_map(|p| p.split_once('/'));
+        entries
+            .map(|(name, numbers)| (name.into(), numbers.replace('/', " ")))
+            .collect()
+    }
+
+    fn set_parameter(&mut self, name: &str, value: &str) {
+        self.habits.retain(|h| h.what != name);
+        if KNOWN.contains(&name) {
+            self.learn(&format!("{name}:{value}"));
         }
     }
 
@@ -298,13 +318,27 @@ impl Fake {
                 if let Some(habit) = rest.strip_prefix("name Habit value ") {
                     self.learn(habit);
                 }
+                for (name, _) in self.parameters() {
+                    if let Some(value) = rest.strip_prefix(&format!("name {name} value ")) {
+                        self.set_parameter(&name, value);
+                    }
+                }
+            }
+            "params" => {
+                for (name, numbers) in self.parameters() {
+                    say(&format!("{name} {numbers}"));
+                }
             }
             _ => {}
         }
         let changes = self.misbehave(command);
         match command {
             "uci" => {
-                say("id name Fake\noption name Habit type string\nuciok");
+                say("id name Fake\noption name Habit type string");
+                for (name, _) in self.parameters() {
+                    say(&format!("option name {name} type spin"));
+                }
+                say("uciok");
             }
             "isready" => say("readyok"),
             "go" => self.go(&changes),

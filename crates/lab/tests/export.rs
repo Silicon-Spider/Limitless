@@ -174,12 +174,54 @@ fn export(room: &Room, runs: &str, games: usize) -> BTreeMap<String, usize> {
     let list = list.as_arr().expect("a list");
     assert_eq!(list.len(), games);
     let mut endings = BTreeMap::new();
+    let mut records = runs.split(' ').flat_map(|run| records(room, run));
     for game in list {
         let text = game.as_str().expect("a list of texts");
         let ending = validate(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         *endings.entry(ending).or_default() += 1;
+        let (tags, moves) = records.next().unwrap();
+        for tag in tags {
+            assert!(text.contains(&tag), "{tag} is not in\n{text}");
+        }
+        assert!(text.ends_with(&moves), "{moves}\nis not in\n{text}");
     }
     endings
+}
+
+/// What has to be written about the games of a run: some of the tags, and the
+/// moves with what the engines said about them.
+fn records(room: &Room, run: &str) -> Vec<(Vec<String>, String)> {
+    let mut records = Vec::new();
+    for pair in room.log(run) {
+        for game in common::list(&pair, "games") {
+            if game.get("fault").is_some() {
+                continue;
+            }
+            let players = ["Limitless new", "Limitless base"];
+            let white = common::uint(game, "white") as usize;
+            let tags = vec![
+                format!("[Round \"{}\"]", common::uint(&pair, "pair") + 1),
+                format!("[White \"{}\"]", players[white]),
+                format!("[Black \"{}\"]", players[1 - white]),
+                format!("[Result \"{}\"]", common::text(game, "result")),
+            ];
+            let mut moves: Vec<String> = common::text(&pair, "opening")
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            for (i, text) in common::text(game, "moves").split_whitespace().enumerate() {
+                let number = |column: &str| common::list(game, column)[i].as_f64().unwrap();
+                moves.push(format!(
+                    "{text}{{[%eval {:+.2}] depth {}, {} ms}}",
+                    number("cp") / 100.0,
+                    number("depth"),
+                    number("ms")
+                ));
+            }
+            records.push((tags, moves.join("|")));
+        }
+    }
+    records
 }
 
 #[test]
