@@ -215,6 +215,45 @@ fn drawn_near_border(white: &Army, black: &Army) -> bool {
 }
 
 impl Position {
+    /// How many pawns `side` would have to promote to have enough material for
+    /// mating a lone king. `None` if the question does not apply: the enemy is
+    /// something other than one king, or can lose in other ways.
+    pub fn promotions_needed_to_mate(&self, side: Color) -> Option<usize> {
+        let enemy = side.other();
+        let lone_king = matches!(self.royals(enemy), [k] if self.kind(*k) == Kind::King);
+        if !lone_king || self.rules.wins[side.index()] != Wins::CHECKMATE {
+            return None;
+        }
+        let mut army = Army::default();
+        for id in self.pieces(side) {
+            let n = self.node(id);
+            if n.piece.kind() != Kind::Pawn {
+                army.add(n.piece.kind(), n.at.shade(), 1);
+            }
+        }
+        let mut prey = Army::default();
+        prey.add(Kind::King, 0, 1);
+        let best = self
+            .promotions(side)
+            .iter()
+            .copied()
+            .max_by_key(|&k| crate::values::nominal(k));
+        let mut needed = 0;
+        while needed < 3 && self.drawn(&army, &prey) {
+            needed += 1;
+            army.add(best.unwrap_or(Kind::Pawn), 0, 1);
+        }
+        Some(needed)
+    }
+
+    fn drawn(&self, white: &Army, black: &Army) -> bool {
+        if self.rules.border.is_near() {
+            drawn_near_border(white, black)
+        } else {
+            drawn_on_open_board(white, black)
+        }
+    }
+
     /// Whether the material on the board is on the list of drawn endings.
     ///
     /// The rules only ask this question after a capture or promotion and in the
@@ -258,11 +297,7 @@ impl Position {
     fn drawn_whatever_promotes(&self, armies: &mut [Army; 2], pawns: &[usize]) -> bool {
         let Some((&side, rest)) = pawns.split_first() else {
             let [white, black] = &*armies;
-            return if self.rules.border.is_near() {
-                drawn_near_border(white, black)
-            } else {
-                drawn_on_open_board(white, black)
-            };
+            return self.drawn(white, black);
         };
         if !self.drawn_whatever_promotes(armies, rest) {
             return false;

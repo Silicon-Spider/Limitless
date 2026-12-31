@@ -130,38 +130,67 @@ weights! {
     pawn_attack[4] = [s(-2, -4), s(-46, -40), s(-56, -46), s(-62, -40)];
     /// Officers that nothing protects, attacked or not.
     loose[1] = [s(-8, -10)];
+    /// Attacked and protected, by nothing cheaper than itself.
+    contested[1] = [s(-3, -3)];
     /// Pinned to a royal.
     pinned[1] = [s(-24, -18)];
 
-    /// Directions in which a slider stands directly behind one of its own
-    /// pieces.
-    congested[1] = [s(-7, -4)];
     /// Directions in which a slider sees no piece at all.
     open_ray[1] = [s(3, 5)];
+    /// What a slider meets first in each of its directions: an own pawn, another
+    /// own piece, an enemy pawn, another enemy piece, or an obstacle; one, two
+    /// to three, four to seven, or more steps away.
+    ray[20] = [
+        s(-7, -4), s(-2, -2), s(-1, 0), s(0, 0),
+        s(-7, -4), s(-2, -1), s(0, 0), s(1, 1),
+        s(-1, 1), s(1, 2), s(2, 3), s(2, 3),
+        s(3, 3), s(4, 4), s(4, 4), s(3, 3),
+        s(-5, -3), s(-2, -1), s(0, 0), s(0, 0),
+    ];
     /// Unhindered jumps of a leaper.
     leaps[1] = [s(4, 4)];
     /// Squares of distance between a leaper and the scene of action, beyond the
     /// first few.
-    remote[1] = [s(-9, -7)];
+    remote[1] = [s(-6, -5)];
+    /// The same for sliders, measured from the nearest of their lines.
+    aside[1] = [s(-2, -1)];
+    /// Closeness to the enemy king and to the own king, more for stronger pieces.
+    near_enemy[1] = [s(4, 3)];
+    near_own[1] = [s(1, 0)];
 
-    /// Directions from the king in which nothing stands.
-    king_open[1] = [s(-8, 0)];
+    /// Directions from the king along which an enemy slider could attack, by
+    /// what stands there first: nothing; next to the king a pawn, another own
+    /// piece; an own piece two or three squares away, or further; a harmless
+    /// enemy piece or obstacle up to three squares away, or further.
+    king_ray[7] = [s(-8, 0), s(3, 0), s(2, 0), s(-1, 0), s(-3, 0), s(0, 0), s(-4, 0)];
     /// Own pieces right next to the king.
-    king_guard[1] = [s(9, 2)];
-    /// Danger to the king as a function of accumulated attack units.
-    king_danger[16] = [
+    king_guard[1] = [s(7, 2)];
+    /// Distance of the king from the pawns, beyond the first few squares.
+    king_remote[1] = [s(0, -4)];
+    /// Danger to the king as a function of accumulated attack units: one group
+    /// for each value up to 15, then coarser.
+    king_danger[20] = [
         s(0, 0), s(-4, 0), s(-10, -2), s(-19, -4), s(-31, -8), s(-47, -12), s(-66, -18), s(-88, -25),
-        s(-113, -33), s(-141, -42), s(-171, -52), s(-203, -63), s(-236, -75), s(-270, -88), s(-305, -102), s(-340, -117),
+        s(-113, -33), s(-141, -42), s(-171, -52), s(-203, -63), s(-236, -75), s(-270, -88), s(-305, -102), s(-335, -115),
+        s(-370, -128), s(-410, -142), s(-450, -160), s(-500, -180),
     ];
 
-    /// Pawns by distance to promotion: 1 to 7 squares, and more.
-    pawn_distance[8] = [
-        s(62, 110), s(34, 62), s(16, 34), s(7, 18), s(2, 9), s(-2, 3), s(-5, -2), s(-9, -10),
+    /// Pawns by distance to promotion: 1 to 7 squares, 8 to 10, 11 to 15, more.
+    pawn_distance[10] = [
+        s(62, 110), s(34, 62), s(16, 34), s(7, 18), s(2, 9), s(-2, 3), s(-5, -2), s(-9, -8), s(-10, -12), s(-12, -16),
     ];
     /// Additional value of passed pawns, by distance.
-    passed[8] = [
-        s(70, 150), s(44, 104), s(26, 70), s(15, 46), s(9, 30), s(5, 20), s(3, 13), s(1, 7),
+    passed[10] = [
+        s(70, 150), s(44, 104), s(26, 70), s(15, 46), s(9, 30), s(5, 20), s(3, 13), s(1, 9), s(0, 6), s(0, 3),
     ];
+    /// Passed pawns with nothing at all on their way, by distance: up to 2, 4, 6,
+    /// 10 squares, more.
+    clear_way[5] = [s(20, 40), s(10, 24), s(5, 14), s(2, 8), s(0, 4)];
+    /// Pawns that could become passed with the help of their neighbours, by
+    /// distance in the same groups.
+    candidate[5] = [s(20, 34), s(12, 20), s(6, 10), s(2, 5), s(0, 2)];
+    /// Passed pawns that no enemy piece can catch.
+    runaway[1] = [s(150, 420)];
     /// Pawns that are beyond their last promotion rank.
     spent[1] = [s(-46, -80)];
     /// Pawn protected by a pawn.
@@ -172,8 +201,11 @@ weights! {
     isolated[1] = [s(-9, -12)];
     /// Own pawn in front.
     doubled[1] = [s(-9, -16)];
-    /// Passed pawn that is blocked by an enemy piece, by distance group.
-    blocked_passer[1] = [s(-14, -34)];
+    /// Pawns that cannot step forward because of an own piece, an enemy pawn, or
+    /// something else.
+    blocked_pawn[3] = [s(-3, -3), s(-2, -2), s(-6, -8)];
+    /// Passed pawn that is blocked by an enemy piece.
+    blocked_passer[1] = [s(-12, -30)];
     /// King distance to passed pawns in the endgame: own and enemy king, per
     /// square up to eight.
     passer_king[2] = [s(0, -5), s(0, 8)];

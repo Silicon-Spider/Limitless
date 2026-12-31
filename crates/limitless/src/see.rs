@@ -8,7 +8,7 @@
 use crate::few::Few;
 use crate::geometry::{Square, axis_between};
 use crate::graph::{DIRS, Dir, Id, NONE};
-use crate::piece::{Color, Kind, leapers_by_offset};
+use crate::piece::{Color, Kind};
 use crate::position::{Class, Move, MoveKind, Position};
 use crate::values::nominal;
 
@@ -155,9 +155,7 @@ impl Position {
                 for &id in self.list(side, class) {
                     let n = self.node(id);
                     let kind = n.piece.kind();
-                    let leaps =
-                        leapers_by_offset(mv.to.x - n.at.x, mv.to.y - n.at.y) >> kind.index() & 1
-                            == 1;
+                    let leaps = kind.leaps_by(mv.to.x - n.at.x, mv.to.y - n.at.y);
                     if id != mv.id
                         && (leaps
                             || matches!(kind, Kind::Huygen | Kind::Rose)

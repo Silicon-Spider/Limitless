@@ -39,6 +39,13 @@ impl<T, const N: usize> std::ops::Deref for Few<T, N> {
     }
 }
 
+impl<T, const N: usize> std::ops::DerefMut for Few<T, N> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.items[..self.len as usize]
+    }
+}
+
 impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for Few<T, N> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self[..].fmt(f)

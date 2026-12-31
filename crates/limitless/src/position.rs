@@ -546,6 +546,12 @@ impl Position {
         self.undo.last().map(|u| u.saved.at)
     }
 
+    /// The centre of the initial position, from which hashing measures squares.
+    #[inline(always)]
+    pub fn origin(&self) -> Square {
+        self.origin
+    }
+
     /// A square relative to the centre of the initial position.
     #[inline(always)]
     pub fn relative(&self, s: Square) -> Square {

@@ -261,6 +261,14 @@ static LEAPERS_BY_OFFSET: [[u32; LEAP_SPAN]; LEAP_SPAN] = {
     t
 };
 
+impl Kind {
+    /// Whether this kind can leap by (dx, dy).
+    #[inline(always)]
+    pub fn leaps_by(self, dx: Coord, dy: Coord) -> bool {
+        leapers_by_offset(dx, dy) >> self.index() & 1 == 1
+    }
+}
+
 /// Bit mask of the kinds that can leap by (dx, dy).
 #[inline(always)]
 pub fn leapers_by_offset(dx: Coord, dy: Coord) -> u32 {

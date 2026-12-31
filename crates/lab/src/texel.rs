@@ -17,8 +17,8 @@
 
 use crate::args::Args;
 use crate::run::read_pairs;
-use limitless::eval::Evaluator;
 use limitless::eval::weights::{self, COUNT, S, Weights};
+use limitless::eval::{Evaluator, FULL_SCALE};
 use limitless::icn;
 use limitless::piece::Color;
 use limitless::position::Position;
@@ -32,6 +32,8 @@ struct Sample {
     counts: Vec<(u16, i16)>,
     /// Share of the middlegame, 0 to 1.
     phase: f32,
+    /// Share of a lead that counts.
+    scale: f32,
     /// Score that does not depend on the weights.
     fixed: f32,
     /// What the evaluation should predict: 1 for a White win.
@@ -53,7 +55,7 @@ fn predict(s: &Sample, w: &[[f64; 2]]) -> f64 {
         eg += w[i as usize][1] * n as f64;
     }
     let p = s.phase as f64;
-    mg * p + eg * (1.0 - p) + s.fixed as f64
+    (mg * p + eg * (1.0 - p)) * s.scale as f64 + s.fixed as f64
 }
 
 /// Weighted mean squared error, and its gradient if wanted.
@@ -77,7 +79,8 @@ fn loss(samples: &[Sample], w: &[[f64; 2]], scale: f64, mut gradient: Option<&mu
                         if want {
                             let slope =
                                 weight * 2.0 * error * p * (1.0 - p) * std::f64::consts::LN_10
-                                    / scale;
+                                    / scale
+                                    * s.scale as f64;
                             let phase = s.phase as f64;
                             for &(i, n) in &s.counts {
                                 let d = slope * n as f64;
@@ -172,6 +175,9 @@ fn load(
                             candidates.push(Sample {
                                 counts,
                                 phase: t.phase as f32 / 256.0,
+                                // Who is ahead hardly ever depends on the weights.
+                                scale: t.scale[(still < t.fixed) as usize] as f32
+                                    / FULL_SCALE as f32,
                                 fixed: t.fixed as f32,
                                 target: (blend * result + (1.0 - blend) * sigmoid(cp as f64, scale))
                                     as f32,
@@ -430,6 +436,7 @@ mod tests {
         let mut rng = Rng::new(8);
         let samples: Vec<Sample> = (0..200)
             .map(|_| Sample {
+                scale: 1.0,
                 counts: (0..12)
                     .map(|_| (rng.below(COUNT as u64) as u16, rng.below(7) as i16 - 3))
                     .collect(),

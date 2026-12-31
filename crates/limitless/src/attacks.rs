@@ -16,7 +16,7 @@ use crate::geometry::{
     Coord, Square, along, axis_between, intersection, is_prime, line_key, orthodox_axis_between,
 };
 use crate::graph::{Dir, Id, NONE};
-use crate::piece::{Color, Kind, Piece, leapers_by_offset};
+use crate::piece::{Color, Kind, Piece};
 use crate::position::{Class, Move, MoveKind, Position};
 
 /// Knight steps in circular order; a rose turns by one entry per step.
@@ -208,7 +208,7 @@ impl Position {
             Kind::Huygen => self.huygen_reaches(id, to, ghost),
             Kind::Rose => self.rose_reaches(id, to, ghost),
             _ => {
-                if leapers_by_offset(to.x - from.x, to.y - from.y) >> kind.index() & 1 == 1 {
+                if kind.leaps_by(to.x - from.x, to.y - from.y) {
                     return true;
                 }
                 let slides = kind.slides();
@@ -246,7 +246,7 @@ impl Position {
             for &id in self.list(by, class) {
                 let n = self.node(id);
                 let kind = n.piece.kind();
-                if leapers_by_offset(at.x - n.at.x, at.y - n.at.y) >> kind.index() & 1 == 1 {
+                if kind.leaps_by(at.x - n.at.x, at.y - n.at.y) {
                     return true;
                 }
                 if matches!(kind, Kind::Huygen | Kind::Rose) && self.attacks(id, at, NONE) {
@@ -408,8 +408,7 @@ impl Position {
                 for &id in self.list(them, class) {
                     let n = self.node(id);
                     let kind = n.piece.kind();
-                    let leaps =
-                        leapers_by_offset(at.x - n.at.x, at.y - n.at.y) >> kind.index() & 1 == 1;
+                    let leaps = kind.leaps_by(at.x - n.at.x, at.y - n.at.y);
                     if leaps
                         || matches!(kind, Kind::Huygen | Kind::Rose) && self.attacks(id, at, NONE)
                     {
@@ -490,7 +489,7 @@ impl Position {
             if kind == Kind::Pawn {
                 return dy == us.forward() && dx.abs() == 1;
             }
-            if leapers_by_offset(dx, dy) >> kind.index() & 1 == 1 {
+            if kind.leaps_by(dx, dy) {
                 return true;
             }
             let slides = kind.slides();
