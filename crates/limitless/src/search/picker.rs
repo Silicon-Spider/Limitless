@@ -141,7 +141,8 @@ impl Picker {
                     if same(c.mv, self.table) {
                         continue;
                     }
-                    if self.purpose == Purpose::Main && !pos.see_at_least(c.mv, -30) {
+                    if self.purpose == Purpose::Main && !pos.see_at_least(c.mv, -sp::good_capture())
+                    {
                         self.bad.0.push(c);
                         continue;
                     }

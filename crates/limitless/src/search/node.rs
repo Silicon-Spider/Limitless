@@ -278,8 +278,13 @@ impl Search<'_> {
                     .unwrap_or(u32::MAX)
                     .saturating_sub(12)
         {
-            if table_score >= beta && !table_move.is_null() && !self.w.pos.is_tactical(table_move) {
-                self.reward_quiet(table_move, ply, history::bonus(depth) / 2);
+            if table_score >= beta {
+                if !table_move.is_null() && !self.w.pos.is_tactical(table_move) {
+                    self.reward_quiet(table_move, ply, history::bonus(depth) / 2);
+                }
+                if sp::table_malus() > 0 && ply > 0 {
+                    self.blame_last_move(ply, depth);
+                }
             }
             return table_score;
         }
@@ -356,7 +361,8 @@ impl Search<'_> {
             // If even passing is good enough, a real move will be, too. Only in
             // endings with nothing but pawns can having to move be a burden.
             if depth >= 2
-                && estimate >= beta + sp::nmp_margin() * (depth - 2).min(10)
+                && estimate + improving as i32 * sp::nmp_improving()
+                    >= beta + sp::nmp_margin() * (depth - 2).min(10)
                 && eval >= beta
                 && has_officers
                 && !decisive(beta)
@@ -404,9 +410,12 @@ impl Search<'_> {
         // Without a move to start with, ordering is poor and a full-depth
         // search is a waste. The next visit will have one.
         if !testing && table_move.is_null() && !in_check {
-            if (PV || cut_node) && depth >= 3 {
-                depth -= 1;
-            } else if depth >= 5 {
+            let from = if PV || cut_node {
+                sp::iir_depth()
+            } else {
+                sp::iir_depth_all()
+            };
+            if depth >= from {
                 depth -= 1;
             }
         }
@@ -417,7 +426,7 @@ impl Search<'_> {
         if !PV
             && !in_check
             && !testing
-            && depth >= 5
+            && depth >= sp::probcut_depth()
             && !decisive(beta)
             && !hit.is_some_and(|h| {
                 h.depth >= depth - 3 && h.bound != Bound::None && table_score < probe_beta
@@ -434,7 +443,7 @@ impl Search<'_> {
         } else {
             Purpose::Main
         };
-        let breadth = if PV || depth >= 6 {
+        let breadth = if PV || depth >= sp::wide_depth() {
             Breadth::Wide
         } else {
             Breadth::Narrow
@@ -490,9 +499,13 @@ impl Search<'_> {
             reduction -= PV as i32 * sp::lmr_pv();
             reduction -= gives_check as i32 * sp::lmr_check();
             reduction -= killer as i32 * sp::lmr_killer();
+            reduction -= (known_pv && !PV) as i32 * sp::lmr_was_pv();
             reduction -= learned.clamp(-40_000, 40_000) * 1024 / sp::lmr_history();
             if self.frame(ply + 1).cutoffs > 2 {
-                reduction += 700;
+                reduction += sp::lmr_cutoffs();
+            }
+            if ROOT {
+                reduction -= sp::lmr_root();
             }
 
             // Skip moves that cannot be expected to matter, as long as there is
@@ -526,15 +539,32 @@ impl Search<'_> {
                     {
                         continue;
                     }
-                } else if depth <= 7 && !self.w.pos.see_at_least(mv, -sp::see_capture() * depth) {
-                    continue;
+                } else {
+                    if sp::capture_futility() > 0
+                        && !gives_check
+                        && !in_check
+                        && mv.is_capture()
+                        && mv.promo.is_none()
+                        && effective <= 6
+                        && !decisive(alpha)
+                        && eval
+                            + sp::capture_futility()
+                            + sp::capture_futility_slope() * effective
+                            + nominal(self.w.pos.kind(mv.other))
+                            <= alpha
+                    {
+                        continue;
+                    }
+                    if depth <= 7 && !self.w.pos.see_at_least(mv, -sp::see_capture() * depth) {
+                        continue;
+                    }
                 }
             }
 
             // Is the table's move the only one that holds the position together?
             let mut extension = 0;
             if !ROOT
-                && depth >= 7
+                && depth >= sp::singular_depth()
                 && !testing
                 && mv == table_move
                 && ply < 2 * self.w.root_depth as usize
@@ -571,7 +601,10 @@ impl Search<'_> {
                 } else if cut_node {
                     extension = -1;
                 }
-            } else if gives_check && depth <= 3 && !in_check && ply < 2 * self.w.root_depth as usize
+            } else if gives_check
+                && depth <= sp::check_depth()
+                && !in_check
+                && ply < 2 * self.w.root_depth as usize
             {
                 // Do not let the horizon hide what a check leads to.
                 extension = 1;
@@ -584,19 +617,18 @@ impl Search<'_> {
             let late = count > 1 + ROOT as i32 + PV as i32 && depth >= 2;
             if late && !(ROOT && (tactical || gives_check)) {
                 let mut r = reduction / 1024;
-                if ROOT {
-                    r -= 1;
-                }
                 if tactical {
                     r = r.min(1) - (count < 6) as i32;
                 }
                 let reduced = (new_depth - r).clamp(1, new_depth.max(1));
                 score = -self.search::<false, false>(-alpha - 1, -alpha, reduced, ply + 1, true);
                 if score > alpha && reduced < new_depth {
+                    let margin = sp::deeper_margin();
+                    let deeper = margin > 0 && !ROOT && score > alpha + margin;
                     score = -self.search::<false, false>(
                         -alpha - 1,
                         -alpha,
-                        new_depth,
+                        new_depth + deeper as i32,
                         ply + 1,
                         !cut_node,
                     );
@@ -683,6 +715,9 @@ impl Search<'_> {
         }
 
         if best >= beta {
+            if !decisive(best) && !decisive(beta) {
+                best -= (best - beta) * sp::soften() / 100;
+            }
             self.learn(best_move, depth + (best > beta + 90) as i32, ply);
         } else if PV && !best_move.is_null() && !self.w.pos.is_tactical(best_move) {
             self.reward_quiet(best_move, ply, history::bonus(depth) / 2);
@@ -804,6 +839,23 @@ impl Search<'_> {
         let piece = w.pos.node(mv.id).piece;
         w.history
             .update_quiet(&w.pos, piece, mv.to, &contexts, bonus);
+    }
+
+    /// Lowers the standing of the move that led here, if it was a quiet one: the
+    /// table already knows how to refute it.
+    fn blame_last_move(&mut self, ply: usize, depth: i32) {
+        let Some(mv) = self.w.pos.last_move() else {
+            return;
+        };
+        if mv.is_null() || mv.is_capture() || mv.promo.is_some() {
+            return;
+        }
+        let contexts = self.contexts(ply - 1);
+        let w = &mut *self.w;
+        let piece = w.pos.node(mv.id).piece;
+        let amount = history::malus(depth) * sp::table_malus() / 100;
+        w.history
+            .update_quiet(&w.pos, piece, mv.to, &contexts, -amount);
     }
 
     /// Remembers which move caused a cutoff and which ones did not.
@@ -962,7 +1014,11 @@ impl Search<'_> {
                         }
                     }
                     // Far down, only recaptures and clear gains keep going.
-                    let need = if qply > 5 && !recapture { 60 } else { -25 };
+                    let need = if qply > sp::qs_far() && !recapture {
+                        sp::qs_gain()
+                    } else {
+                        -sp::qs_loss()
+                    };
                     if !self.w.pos.see_at_least(mv, need) {
                         continue;
                     }

@@ -277,8 +277,15 @@ impl Regression {
 }
 
 /// `lab factor`
+///
+/// The values it proposes are those whose effect exceeds `threshold` standard
+/// errors. That is less than significance: a parameter that probably helps is
+/// worth including, because the bundle as a whole is tested afterwards, and
+/// leaving out half of the good ones costs more than taking in a few that do
+/// nothing.
 pub fn factor(mut args: Args) -> Result<i32, String> {
     let scale: f64 = args.or("scale", 1.0)?;
+    let threshold: f64 = args.or("threshold", 1.0)?;
     let pairs: u64 = args.or("pairs", 5000)?;
     let s = prepare(&mut args, "factor")?;
     let resume = args.flag("resume");
@@ -402,6 +409,7 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     });
     let mut bundle = Vec::new();
     let mut table = Vec::new();
+    let mut significant = 0;
     for &i in &order {
         let p = &s.parameters[i];
         let (b, se) = solution[i];
@@ -419,7 +427,8 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
             p.name, p.default, values[i][1], values[i][0]
         );
         let better = values[i][(b < 0.0) as usize];
-        if z.abs() > 1.96 {
+        significant += (z.abs() > Z95) as usize;
+        if z.abs() > threshold && better as f64 != p.default {
             bundle.push((p.name.clone(), Json::from(better as f64)));
         }
         table.push(object([
@@ -431,9 +440,12 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
             ("z", z.into()),
         ]));
     }
-    let expected_by_chance = 0.05 * n as f64;
     println!(
-        "\n{} of {n} are significant at 95%; chance alone would produce about {expected_by_chance:.1}.",
+        "\n{significant} of {n} are significant at 95%; chance alone would produce about {:.1}.",
+        0.05 * n as f64
+    );
+    println!(
+        "{} change by more than {threshold} standard errors and are proposed.",
         bundle.len()
     );
     let result = object([
@@ -444,7 +456,7 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     let path = s.out.join("result.json");
     save(&path, &result)?;
     println!(
-        "Apply the significant ones with: lab apply {}",
+        "Put them into the source with: lab apply {}",
         path.display()
     );
     println!("Then confirm the bundle: lab sprt --base HEAD");
