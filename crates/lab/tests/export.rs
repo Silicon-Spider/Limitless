@@ -206,7 +206,13 @@ fn every_ending_is_what_the_board_says() {
     room.engine("a", &["random"]);
     room.engine("b", &["random", "seed:1"]);
     let run = "match --new a --base b --tc nodes=1";
-    let all = "--book small.txt --variants all --max-games 80";
+    // By name, because the set called "all" leaves out the showcase Omega, in
+    // which Black begins.
+    let codes: Vec<&str> = variants::all().iter().map(|v| v.code).collect();
+    let all = format!(
+        "--book small.txt --variants {} --max-games 80",
+        codes.join(",")
+    );
     room.lab(&format!("{run} {all} --max-plies 100 --out all"))
         .expect(0, &["Games  80"]);
     let mut endings = export(&room, "all", 80);
