@@ -61,7 +61,7 @@ pub fn score_from_elo(elo: f64) -> f64 {
 /// score gives a large finite number instead of infinity.
 pub fn elo_from_score(score: f64) -> f64 {
     let s = score.clamp(1e-9, 1.0 - 1e-9);
-    -400.0 * (1.0 / s - 1.0).log10()
+    400.0 * (s / (1.0 - s)).log10()
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +171,8 @@ impl Penta {
             return (f64::NEG_INFINITY, 0.0, f64::INFINITY);
         }
         let (mean, var) = self.mean_var();
+        // If all pairs so far have ended alike, they will not do so for ever.
+        let var = if var == 0.0 { PAIR_VARIANCE } else { var };
         let half = Z95 * (var / n).sqrt();
         (
             elo_from_score(mean - half),
@@ -209,16 +211,11 @@ impl Penta {
     /// stronger one, given a flat prior.
     pub fn los(&self) -> f64 {
         let n = self.pairs() as f64;
-        let (mean, var) = self.mean_var();
-        if n == 0.0 || var == 0.0 {
-            return if mean > 0.5 {
-                1.0
-            } else if mean < 0.5 {
-                0.0
-            } else {
-                0.5
-            };
+        if n == 0.0 {
+            return 0.5;
         }
+        let (mean, var) = self.mean_var();
+        let var = if var == 0.0 { PAIR_VARIANCE } else { var };
         normal_cdf((mean - 0.5) / (var / n).sqrt())
     }
 

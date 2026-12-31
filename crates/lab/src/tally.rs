@@ -48,16 +48,13 @@ pub struct Effort {
 
 /// An estimate with its margin. If one end of the interval is out of reach, as
 /// after a few games that were all won, only the other one means anything.
-fn estimate((low, mid, high): (f64, f64, f64)) -> String {
+pub fn interval((low, mid, high): (f64, f64, f64), digits: usize) -> String {
     const OUT_OF_REACH: f64 = 3000.0;
-    if low < -OUT_OF_REACH && high > OUT_OF_REACH || low == high {
-        format!("{:>7}", "?")
-    } else if high > OUT_OF_REACH {
-        format!("{:>7} {low:+.1}", "above")
-    } else if low < -OUT_OF_REACH {
-        format!("{:>7} {high:+.1}", "below")
-    } else {
-        format!("{mid:>+7.1} ± {:<6.1}", (high - low) / 2.0)
+    match (low < -OUT_OF_REACH, high > OUT_OF_REACH) {
+        (true, true) => "unknown".into(),
+        (false, true) => format!("above {low:+.digits$}"),
+        (true, false) => format!("below {high:+.digits$}"),
+        (false, false) => format!("{mid:+.digits$} ± {:.digits$}", (high - low) / 2.0),
     }
 }
 
@@ -192,15 +189,13 @@ impl Tally {
     /// One line for progress display.
     pub fn line(&self, sprt: Option<&Sprt>) -> String {
         let s = &self.total;
-        let (lo, elo, hi) = s.penta.elo();
         let mut out = format!(
-            "{:>6} games  +{} ={} -{}  Elo {:+.1} ±{:.1}",
+            "{:>6} games  +{} ={} -{}  Elo {}",
             s.games(),
             s.wdl[0],
             s.wdl[1],
             s.wdl[2],
-            elo,
-            (hi - lo) / 2.0
+            interval(s.penta.elo(), 1)
         );
         if let Some(t) = sprt {
             let _ = write!(
@@ -224,13 +219,12 @@ impl Tally {
         let mut out = String::new();
         let s = &self.total;
         let p = &s.penta;
-        let half = |(lo, mid, hi): (f64, f64, f64)| (mid, (hi - lo) / 2.0);
-        let (elo, elo_error) = half(p.elo());
-        let (nelo, nelo_error) = half(p.nelo());
         let w = &mut out;
         let _ = writeln!(
             w,
-            "Elo    {elo:+.2} ± {elo_error:.2}   nElo {nelo:+.2} ± {nelo_error:.2}   (95%)   LOS {:.1}%",
+            "Elo    {}   nElo {}   (95%)   LOS {:.1}%",
+            interval(p.elo(), 2),
+            interval(p.nelo(), 2),
             100.0 * p.los()
         );
         let _ = writeln!(
@@ -301,13 +295,14 @@ impl Tally {
                 "variant", "games", "draws", "White", "Elo (95%)"
             );
             for (v, s) in &self.variants {
+                let elo = interval(s.penta.elo(), 1);
+                let (number, margin) = elo.split_once(' ').unwrap_or((&elo, ""));
                 let _ = writeln!(
                     w,
-                    "{v:<20} {:>6} {:>6.0}% {:>6.0}%  {}",
+                    "{v:<20} {:>6} {:>6.0}% {:>6.0}%  {number:>7} {margin}",
                     s.games(),
                     s.share(s.wdl[1]),
                     s.share(s.white_wins),
-                    estimate(s.penta.elo())
                 );
             }
             let _ = writeln!(w, "{}", self.heterogeneity());
@@ -853,12 +848,15 @@ mod tests {
 
     #[test]
     fn estimates_make_sense_after_few_games() {
-        let show = |counts| estimate(Penta(counts).elo());
-        assert_eq!(show([0, 0, 0, 0, 5]).trim(), "?");
-        assert!(show([0, 0, 1, 0, 4]).trim().starts_with("above +"));
-        assert!(show([4, 0, 1, 0, 0]).trim().starts_with("below -"));
+        let show = |counts| interval(Penta(counts).elo(), 1);
+        assert!(show([0, 0, 0, 0, 5]).starts_with("above +"));
+        assert!(show([0, 0, 0, 0, 1]).starts_with("above -"));
+        assert!(show([0, 0, 1, 0, 4]).starts_with("above +"));
+        assert!(show([4, 0, 1, 0, 0]).starts_with("below -"));
         assert!(show([10, 20, 40, 25, 12]).contains("±"));
-        assert_eq!(show([0; 5]).trim(), "?");
+        assert_eq!(show([0; 5]), "unknown");
+        // All alike, but nobody can be sure that the next ones will be, too.
+        assert_eq!(show([0, 0, 25, 0, 0]), "+0.0 ± 88.0");
     }
 
     #[test]

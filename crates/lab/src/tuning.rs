@@ -160,6 +160,9 @@ fn prepare(mut args: Args, kind: &str, settings: Json) -> Result<Setup, String> 
     let seed = default_seed(out.as_deref(), resume)?;
     let common = Common::parse(&mut args, "2+0.02", seed)?;
     args.finish()?;
+    if common.game.control[0] != common.game.control[1] {
+        return Err("--base-tc is for tests; here, both sides are the same engine".into());
+    }
     if resume && out.is_none() {
         return Err("--resume needs --out, the folder of the run to be continued".into());
     }

@@ -153,16 +153,15 @@ but do not notice that a change costs speed.
 
 `--variants core` (the default) plays a mix of 12 variants, `wide` 16, `all` all 19
 that can be played as a game (the showcase Omega is a demonstration of a forced
-win); a list of names works as well. Every block of the
-schedule contains each variant equally often in random order, so the mix is
-balanced at any moment. Pairs are also *counted* in the order of the schedule, not
+win); a list of names works as well. Every block of the schedule contains each variant
+equally often in random order, so the mix is balanced at any moment. Pairs are also *counted* in the order of the schedule, not
 in the order in which they finish, because short games are not typical games.
 
 Openings come from a book, a text file with one opening per line. Which opening is
 played when, and who begins, follows from the seed and the number of the pair alone.
 The seed is a new one for every run and is written to its `manifest.json`; `--seed`
-sets it. So a test can be repeated exactly, split over machines and
-continued after an interruption. With node or depth limits a match or SPRT never
+sets it. So a test can be repeated exactly, split over machines and continued after an
+interruption. With node or depth limits a match or SPRT never
 uses an opening twice, since that would only repeat the same games; such a run ends
 when the book is used up.
 
@@ -183,10 +182,10 @@ off after 400 plies (`--max-plies`) and count as draws then, unless both engines
 the same side at least six pawns ahead.
 
 A time loss counts as a loss. When there are at least five and more than one in a
-hundred games (or three in a hundred of one variant), the test is void. A crash or an illegal move ruins the pair, and with it the test: an engine
-with a bug that strikes once in a thousand games would otherwise look a little
-weaker instead of broken. The same goes for an engine that twice does not answer at
-all.
+hundred games (or three in a hundred of one variant), the test is void. A crash or an
+illegal move ruins the pair, and with it the test: an engine with a bug that strikes
+once in a thousand games would otherwise look a little weaker instead of broken. The
+same goes for an engine that twice does not answer at all.
 
 The report ends with a table per variant. With a dozen variants, one of them
 looks bad nearly every time. The last line says whether they differ by more than
@@ -205,7 +204,7 @@ test use the same `--seed`, book and settings, and each plays a fixed number of 
 A shard has no verdict of its own: if it stopped when its own results looked clear,
 it would leave gaps that depend on the results. `merge` goes through all pairs in
 the order of the schedule and finds the verdict that a single machine would have
-found. To extend a test, play more shards with `--from <pair>`, where the pairs
+found. A part that is void by itself makes the whole test void. To extend a test, play more shards with `--from <pair>`, where the pairs
 before that number have been played already.
 
 `--scale-to-nps 300000` stretches the time control on slow machines and shortens
@@ -216,7 +215,9 @@ runners; start it from the Actions tab. In a private repository runner minutes a
 limited and billed, and a test with the default settings takes about 800 to 1,200 of
 them on machines with two physical cores, and twice as many on the smaller machines
 that private repositories get: 6,400 to 10,500 games of 12 seconds, one per core at a
-time, and waves that have begun are played to the end.
+time, and waves that have begun are played to the end. If a machine breaks down, the
+test is void at first; *Re-run failed jobs* lets it continue where it was and repairs
+the result. That is no second chance for an engine that has crashed.
 
 ## Tuning
 
@@ -267,6 +268,11 @@ overfitting. Then, as always:
 
 A better prediction is not yet a stronger engine.
 
+Some rules of the evaluation have no weights: how much of a lead counts in endings
+that are hard to win, and the bonus for hunting a lone king. At the end of its output
+`texel` compares prediction and actual results for such positions. If the two columns
+differ, `winning_chances` in `crates/limitless/src/eval/mod.rs` is the place to look.
+
 Games from ordinary tests can be used as training data, too: add their folders to
 the command, as in `lab texel runs/data-1 runs/<test>`.
 
@@ -277,7 +283,8 @@ the command, as in `lab texel runs/data-1 runs/<test>`.
 
 | Command | Purpose |
 |---|---|
-| `limitless bench` | Node count (signature) and speed. A change that is not meant to affect play must leave the count alone. |
+| `scripts/check.sh` | Format, lints, all tests and the signature, as GitHub does for every pull request. |
+| `limitless bench` | Node count (signature) and speed. A change that is not meant to affect play must leave the count alone. Write it into the last line of the commit message as `Bench: 1234567`; GitHub compares it with the real one. (The lab compares engines one ply less deep, so it shows other numbers.) |
 | `cargo test` | Rules against infinitechess.org's, perft numbers, invariances of evaluation and search, statistics of the lab. |
 | `lab mates` | How well the engine mates a lone king with 34 different armies, some on boards of several sizes. Matches hardly ever test this, and on a board without edges it is difficult. Uses the engine that the lab was built with. |
 | `cargo run --release -p limitless --example speed` | Nanoseconds per call of the building blocks. |

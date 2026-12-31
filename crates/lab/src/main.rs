@@ -122,12 +122,11 @@ fn statistics(mut args: Args) -> Result<i32, String> {
         .try_into()
         .map_err(|_| "expected exactly five pair counts")?;
     let p = stats::Penta(counts);
-    let show = |(lo, mid, hi): (f64, f64, f64)| format!("{mid:+.2} ± {:.2}", (hi - lo) / 2.0);
     println!(
         "pairs {}   Elo {}   nElo {}   LOS {:.1}%",
         p.pairs(),
-        show(p.elo()),
-        show(p.nelo()),
+        tally::interval(p.elo(), 2),
+        tally::interval(p.nelo(), 2),
         100.0 * p.los()
     );
     println!(
