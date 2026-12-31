@@ -164,7 +164,7 @@ impl Search<'_> {
 
     fn make(&mut self, mv: Move, ply: usize) {
         let piece = self.w.pos.node(mv.id).piece;
-        let context = self.w.history.context(piece, mv.to);
+        let context = self.w.history.context(&self.w.pos, piece, mv.to);
         let on_main = {
             let f = &self.w.frames[ply + PAD];
             f.on_main_line && self.w.main_line.get(ply) == Some(&mv)
@@ -809,7 +809,7 @@ impl Search<'_> {
             if mv.is_capture() {
                 let piece = w.pos.node(mv.id).piece;
                 w.history
-                    .update_capture(piece, mv.to, w.pos.kind(mv.other), amount);
+                    .update_capture(&w.pos, piece, mv.to, w.pos.kind(mv.other), amount);
             }
         };
         if tactical {

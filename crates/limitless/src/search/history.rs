@@ -1,6 +1,7 @@
 //! What the search remembers about moves and evaluations.
 //!
-//! All tables are indexed by piece and destination. Destinations are wrapped
+//! All tables are indexed by piece and destination, the latter relative to the
+//! centre of the initial position. Destinations are wrapped
 //! onto a small torus, so squares sixteen (or eight) apart share an entry. That
 //! sounds crude, but nearly all play happens in one small region, and small
 //! tables fill with useful data quickly.
@@ -128,8 +129,8 @@ impl Histories {
         self.slots[piece.index()] as usize * SMALL_BUCKETS + small_bucket(to)
     }
 
-    pub fn context(&self, piece: Piece, to: Square) -> Context {
-        Context(self.column(piece, to) as u32 + 1)
+    pub fn context(&self, pos: &Position, piece: Piece, to: Square) -> Context {
+        Context(self.column(piece, pos.relative(to)) as u32 + 1)
     }
 
     #[inline(always)]
@@ -140,6 +141,7 @@ impl Histories {
     /// Combined history of a quiet move, about ±4 x [`LIMIT`].
     #[inline]
     pub fn quiet(&self, pos: &Position, piece: Piece, to: Square, contexts: &[Context; 3]) -> i32 {
+        let to = pos.relative(to);
         let main = self.quiet[piece.index()][bucket(to)] as i32;
         let pawns = pos.state().pawn_key as usize % PAWN_STRUCTURES;
         let pawn = self.pawn[pawns][piece.index()][small_bucket(to)] as i32;
@@ -157,6 +159,7 @@ impl Histories {
         contexts: &[Context; 3],
         bonus: i32,
     ) {
+        let to = pos.relative(to);
         nudge(&mut self.quiet[piece.index()][bucket(to)], bonus);
         let pawns = pos.state().pawn_key as usize % PAWN_STRUCTURES;
         nudge(
@@ -172,14 +175,21 @@ impl Histories {
     }
 
     #[inline(always)]
-    pub fn capture(&self, piece: Piece, to: Square, victim: Kind) -> i32 {
-        self.capture[piece.index()][small_bucket(to)][victim.index()] as i32
+    pub fn capture(&self, pos: &Position, piece: Piece, to: Square, victim: Kind) -> i32 {
+        self.capture[piece.index()][small_bucket(pos.relative(to))][victim.index()] as i32
     }
 
     #[inline(always)]
-    pub fn update_capture(&mut self, piece: Piece, to: Square, victim: Kind, bonus: i32) {
+    pub fn update_capture(
+        &mut self,
+        pos: &Position,
+        piece: Piece,
+        to: Square,
+        victim: Kind,
+        bonus: i32,
+    ) {
         nudge(
-            &mut self.capture[piece.index()][small_bucket(to)][victim.index()],
+            &mut self.capture[piece.index()][small_bucket(pos.relative(to))][victim.index()],
             bonus,
         );
     }
@@ -260,16 +270,20 @@ mod tests {
         let white = Piece::new(Kind::Knight, Color::White);
         let black = Piece::new(Kind::Knight, Color::Black);
         let to = Square::new(3, 3);
-        let ctx = [h.context(black, to), Context::default(), Context::default()];
+        let ctx = [
+            h.context(&pos, black, to),
+            Context::default(),
+            Context::default(),
+        ];
         h.update_quiet(&pos, white, to, &ctx, 1000);
         assert!(h.quiet(&pos, white, to, &ctx) > 2500);
         assert!(h.quiet(&pos, white, to, &[Context::default(); 3]) < 2100);
         assert_eq!(h.quiet(&pos, black, to, &ctx), 0);
         assert_eq!(h.quiet(&pos, white, Square::new(4, 3), &ctx), 0);
-        h.update_capture(white, to, Kind::Rook, 500);
-        assert_eq!(h.capture(black, to, Kind::Rook), 0);
-        assert_eq!(h.capture(white, to, Kind::Queen), 0);
-        assert!(h.capture(white, to, Kind::Rook) > 0);
+        h.update_capture(&pos, white, to, Kind::Rook, 500);
+        assert_eq!(h.capture(&pos, black, to, Kind::Rook), 0);
+        assert_eq!(h.capture(&pos, white, to, Kind::Queen), 0);
+        assert!(h.capture(&pos, white, to, Kind::Rook) > 0);
     }
 
     #[test]

@@ -309,7 +309,7 @@ fn score_capture(pos: &Position, history: &Histories, mv: Move) -> i32 {
     let mut score = -nominal(piece.kind()).min(2000) / 4;
     if mv.other != NONE {
         let victim = pos.kind(mv.other);
-        score += 16 * nominal(victim) + history.capture(piece, mv.to, victim) / 8;
+        score += 16 * nominal(victim) + history.capture(pos, piece, mv.to, victim) / 8;
     }
     if let Some(kind) = mv.promo {
         score += 16 * (nominal(kind) - nominal(Kind::Pawn));

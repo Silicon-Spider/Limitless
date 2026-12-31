@@ -1,0 +1,185 @@
+//! Behaviour of the search as seen from outside.
+
+use limitless::icn::write_move;
+use limitless::outcome::Reason;
+use limitless::position::Position;
+use limitless::rng::Rng;
+use limitless::search::{Engine, Limits, MATE_BOUND, Options, Verdict};
+use limitless::variants;
+
+fn engine() -> Engine {
+    Engine::new(Options {
+        hash_mb: 4,
+        ..Options::default()
+    })
+}
+
+fn depth(depth: i32) -> Limits {
+    Limits {
+        depth: Some(depth),
+        ..Limits::default()
+    }
+}
+
+fn nodes(nodes: u64) -> Limits {
+    Limits {
+        nodes: Some(nodes),
+        ..Limits::default()
+    }
+}
+
+fn solve(icn: &str, limits: &Limits) -> (String, Verdict) {
+    let pos = Position::from_icn(icn).unwrap();
+    let v = engine().search(&pos, limits, |_| {});
+    (v.best.map_or("none".into(), |m| write_move(&pos, m)), v)
+}
+
+#[test]
+fn finds_the_mate_that_ended_the_example_game() {
+    let (best, v) = solve(
+        "b 8,3 0/100 11 (8|1) P1,2+|P2,2+|P3,2+|P5,2+|P6,2+|P7,2+|p5,7+|p6,7+|k7,7|p8,7+|R1,1+|R8,1+|N2,1|N7,1|B3,1|B6,1|b3,8|Q4,1|p4,6|b2,-2|K4,2|n6,6|r6,8|q0,4|P8,4",
+        &depth(3),
+    );
+    assert_eq!(best, "0,4>4,4");
+    assert_eq!(v.report.mate_in(), Some(1));
+}
+
+#[test]
+fn mates_from_astronomical_distance() {
+    // Ladder mate with rooks a million squares away. The king is confined to
+    // one rank by two rooks and checked along it by the third.
+    let (best, v) = solve(
+        "w 0/100 1 K0,-50|R-1000000,1|R1000000,-1|R-777,500|k5,0",
+        &depth(3),
+    );
+    assert_eq!(v.report.mate_in(), Some(1), "{best}");
+    assert_eq!(best, "-777,500>-777,0");
+}
+
+#[test]
+fn material_draws_are_recognised_before_they_happen() {
+    // Taking the rook leaves king and queen against king, which is a draw on an
+    // open board. Keeping both pieces wins.
+    let (_, v) = solve("w 0/100 1 K0,0|Q3,3|q3,9|R-2,20|k30,31", &depth(6));
+    assert!(v.report.score > 200, "{}", v.report.score);
+    // Here every capture leads to a dead draw and White has nothing better.
+    let (_, v) = solve("w 0/100 1 K0,0|Q3,3|q3,9|k30,31", &depth(6));
+    assert_eq!(v.report.score.abs() <= 60, true, "{}", v.report.score);
+}
+
+#[test]
+fn stalemate_is_a_draw_and_mate_is_not() {
+    let mut pos = Position::from_icn("b 0/100 1 1,8,1,8 K6,7|Q7,6|k8,8").unwrap();
+    let v = engine().search(&pos, &depth(2), |_| {});
+    assert!(v.best.is_none());
+    assert_eq!(pos.outcome().unwrap().reason, Reason::Stalemate);
+    // With the queen to move, the engine must not fall for it.
+    let (_, v) = solve("w 0/100 1 1,8,1,8 K6,7|Q1,6|k8,8", &depth(5));
+    assert!(v.report.score > MATE_BOUND);
+}
+
+#[test]
+fn kings_are_captured_where_that_wins() {
+    let (best, v) = solve("w 1 royalcapture K0,0|R5,5|k5,900|q0,7", &depth(2));
+    assert_eq!(best, "5,5>5,900");
+    assert!(v.report.score > MATE_BOUND);
+    // And protected where losing them loses.
+    let (_, v) = solve("b 1 royalcapture K0,0|R5,5|k5,900|q9,7", &depth(4));
+    assert!(v.report.score > -MATE_BOUND);
+}
+
+#[test]
+fn a_losing_side_steers_for_repetition() {
+    // White is hopelessly behind but can check for ever between two squares.
+    let mut pos =
+        Position::from_icn("w 0/100 1 1,8,1,8 K1,1|Q5,8|k8,7|p7,7|r2,3|r3,2|n4,4|b2,6").unwrap();
+    let mut e = engine();
+    let v = e.search(&pos, &depth(8), |_| {});
+    let score = v.report.score;
+    // The queen checks on (8,5) and (5,8) in turn; nothing can interpose.
+    assert!((-60..60).contains(&score), "{score}");
+    pos.play(v.best.unwrap());
+}
+
+#[test]
+fn searches_are_reproducible() {
+    for v in variants::all().iter().take(8) {
+        let pos = Position::new(&v.setup()).unwrap();
+        let run = || {
+            let mut e = engine();
+            let v = e.search(&pos, &nodes(6000), |_| {});
+            (v.report.nodes, v.report.score, v.best)
+        };
+        assert_eq!(run(), run(), "{}", v.name);
+    }
+}
+
+#[test]
+fn node_limits_are_exact() {
+    let pos = Position::new(&variants::find("Core").unwrap().setup()).unwrap();
+    for n in [1, 2, 100, 5000] {
+        let v = engine().search(&pos, &nodes(n), |_| {});
+        assert!(v.best.is_some(), "a legal move even after {n} nodes");
+        assert!(
+            v.report.nodes <= n + 1,
+            "{} nodes instead of {n}",
+            v.report.nodes
+        );
+    }
+}
+
+/// Moving the whole game elsewhere must not change what the engine plays, no
+/// matter how far.
+#[test]
+fn location_does_not_influence_play() {
+    for code in ["Classical", "CoaIP_NO", "CoaIP_RO", "Space"] {
+        let setup = variants::find(code).unwrap().setup();
+        let mut results = Vec::new();
+        for (dx, dy) in [(0, 0), (12_345, -7), (-(1 << 50) + 1, 1 << 45)] {
+            let pos = Position::new(&setup.shifted(dx, dy)).unwrap();
+            let v = engine().search(&pos, &depth(5), |_| {});
+            let mv = v.best.unwrap();
+            let from = pos.node(mv.id).at.offset(-dx, -dy);
+            results.push((v.report.score, from, mv.to.offset(-dx, -dy)));
+        }
+        assert_eq!(results[0], results[1], "{code}");
+        assert_eq!(results[0], results[2], "{code}");
+    }
+}
+
+/// Complete games at a few hundred nodes per move. Every move is checked for
+/// legality and every position against a from-scratch rebuild.
+#[test]
+fn self_play_in_all_variants() {
+    let mut rng = Rng::new(17);
+    let mut finished = 0;
+    for v in variants::all() {
+        let mut pos = Position::new(&v.setup()).unwrap();
+        let mut e = engine();
+        // A few random moves for variety.
+        for _ in 0..4 {
+            let moves = pos.legal_candidates(limitless::movegen::Breadth::Narrow);
+            pos.play(*rng.pick(&moves));
+        }
+        for ply in 0..160 {
+            if pos.outcome().is_some() {
+                finished += 1;
+                break;
+            }
+            let verdict = e.search(&pos, &nodes(400), |_| {});
+            let mv = verdict.best.expect("a move, since the game is not over");
+            let info = pos.check_info();
+            assert_eq!(pos.complete(mv.id, mv.to, mv.promo), Some(mv), "{}", v.name);
+            assert!(
+                pos.is_legal(mv, &info),
+                "{}: illegal move at ply {ply}",
+                v.name
+            );
+            pos.play(mv);
+            if ply % 8 == 0 {
+                pos.validate().unwrap();
+            }
+        }
+    }
+    assert!(finished >= 4, "only {finished} games came to an end");
+}

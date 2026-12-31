@@ -249,6 +249,19 @@ impl Setup {
     }
 }
 
+/// Rounded average location of the players' pieces.
+fn center_of_mass(pieces: &[Placement]) -> Square {
+    let (mut x, mut y, mut n) = (0i128, 0i128, 0i128);
+    for p in pieces.iter().filter(|p| p.piece.color() != Color::Neutral) {
+        x += p.at.x as i128;
+        y += p.at.y as i128;
+        n += 1;
+    }
+    let n = n.max(1);
+    // Rounding down, not towards zero, so that the centre moves with the pieces.
+    Square::new(x.div_euclid(n) as Coord, y.div_euclid(n) as Coord)
+}
+
 #[derive(Clone)]
 pub struct Position {
     pub graph: Graph,
@@ -272,12 +285,17 @@ pub struct Position {
     promotions: [Vec<Kind>; 2],
     /// Hash of the rules, for caches that outlive a game.
     rules_key: u64,
-    /// Bounding frame for packed moves, see [`Position::pack`].
+    /// Centre of the initial position. Hashes and stored moves are relative to
+    /// it, so that play does not depend on where on the plane the game is.
     origin: Square,
 }
 
 impl Position {
     pub fn new(setup: &Setup) -> Result<Position, String> {
+        Position::around(setup, center_of_mass(&setup.pieces))
+    }
+
+    fn around(setup: &Setup, origin: Square) -> Result<Position, String> {
         if setup.pieces.len() > MAX_PIECES {
             return Err(format!("more than {MAX_PIECES} pieces"));
         }
@@ -329,7 +347,7 @@ impl Position {
             lost_rights: Vec::new(),
             promotions: [0, 1].map(|c| sensible_promotions(&setup.rules.promotion[c].kinds)),
             rules_key: zobrist::text(&format!("{:?}", setup.rules)),
-            origin: Square::default(),
+            origin,
         };
         for p in &setup.pieces {
             let (kind, color) = (p.piece.kind(), p.piece.color());
@@ -352,7 +370,7 @@ impl Position {
                 ));
             }
             let special = p.special && !kind.is_neutral();
-            let hash = zobrist::piece_square(p.piece, p.at);
+            let hash = pos.hash_of(p.piece, p.at);
             let id = pos.graph.add(p.piece, p.at, special, hash);
             pos.list_add(id);
             pos.count[color.index()][kind.index()] += 1;
@@ -374,7 +392,6 @@ impl Position {
         if pos.turn == Color::Black {
             pos.state.key ^= zobrist::BLACK_TO_MOVE;
         }
-        pos.origin = pos.center_of_mass();
         Ok(pos)
     }
 
@@ -505,18 +522,15 @@ impl Position {
         self.undo.last().map(|u| u.saved.at)
     }
 
-    fn center_of_mass(&self) -> Square {
-        let (mut x, mut y, mut n) = (0i128, 0i128, 0i128);
-        for color in Color::PLAYERS {
-            for id in self.pieces(color) {
-                let at = self.node(id).at;
-                x += at.x as i128;
-                y += at.y as i128;
-                n += 1;
-            }
-        }
-        let n = n.max(1);
-        Square::new((x / n) as Coord, (y / n) as Coord)
+    /// A square relative to the centre of the initial position.
+    #[inline(always)]
+    pub fn relative(&self, s: Square) -> Square {
+        Square::new(s.x - self.origin.x, s.y - self.origin.y)
+    }
+
+    #[inline(always)]
+    fn hash_of(&self, piece: Piece, at: Square) -> u64 {
+        zobrist::piece_square(piece, self.relative(at))
     }
 
     // -- bookkeeping -----------------------------------------------------------
@@ -571,13 +585,13 @@ impl Position {
     #[inline(always)]
     fn set_en_passant(&mut self, target: Square, pawn: Id) {
         self.state.ep = Some(EnPassant { target, pawn });
-        self.state.key ^= zobrist::en_passant(target);
+        self.state.key ^= zobrist::en_passant(self.relative(target));
     }
 
     #[inline(always)]
     fn clear_en_passant(&mut self) {
         if let Some(ep) = self.state.ep.take() {
-            self.state.key ^= zobrist::en_passant(ep.target);
+            self.state.key ^= zobrist::en_passant(self.relative(ep.target));
         }
     }
 
@@ -647,7 +661,7 @@ impl Position {
                 if partner.special {
                     self.state.key ^= zobrist::special_right(partner.hash);
                 }
-                let hash = zobrist::piece_square(partner.piece, beside);
+                let hash = self.hash_of(partner.piece, beside);
                 self.toggle(partner.piece, hash);
                 let node = self.graph.node_mut(mv.other);
                 node.hash = hash;
@@ -672,7 +686,7 @@ impl Position {
             }
         }
 
-        let hash = zobrist::piece_square(piece, mv.to);
+        let hash = self.hash_of(piece, mv.to);
         self.toggle(piece, hash);
         let node = self.graph.node_mut(mv.id);
         node.hash = hash;
@@ -948,7 +962,7 @@ impl Position {
                 }
             }
         }
-        let fresh = Position::new(&self.setup())?;
+        let fresh = Position::around(&self.setup(), self.origin)?;
         if fresh.state.key != self.state.key
             || fresh.state.pawn_key != self.state.pawn_key
             || fresh.state.piece_key != self.state.piece_key
