@@ -51,6 +51,10 @@ fn distance_to_mating_corner(pos: &Position, hunter: Color, king: Square) -> Opt
     if !border.is_near() {
         return None;
     }
+    let compound = |&id: &Id| pos.kind(id).slides() != 0;
+    if pos.list(hunter, Class::Leaper).iter().any(compound) {
+        return None;
+    }
     let mut shades = [false; 2];
     for &id in pos.list(hunter, Class::Slider) {
         if pos.kind(id) != Kind::Bishop {
@@ -83,6 +87,11 @@ impl Roam {
                 continue;
             }
             if !pos.rules.must_avoid_check(prey) {
+                continue;
+            }
+            // Whoever cannot mate gains nothing by chasing the king, and must not
+            // believe that a piece is worth the last pawn.
+            if super::pawns_to_spare(pos, hunter).is_some_and(|n| n < 0) {
                 continue;
             }
             let k = pos.node(*king).at;

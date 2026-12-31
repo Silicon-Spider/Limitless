@@ -31,18 +31,19 @@ impl KingView {
         v
     }
 
-    /// Whether a piece on `s` would see the king along one of its lines.
+    /// Whether a piece on `s` would see the king along one of its lines, perhaps
+    /// after capturing the piece that stands there.
     #[inline(always)]
     pub fn is_seen_from(&self, s: Square, slides: u8) -> bool {
         s != self.at
             && orthodox_axis_between(s, self.at).is_some_and(|axis| {
                 let t = along(axis, s);
-                slides >> axis & 1 == 1 && self.low[axis] < t && t < self.high[axis]
+                slides >> axis & 1 == 1 && self.low[axis] <= t && t <= self.high[axis]
             })
     }
 
-    /// Whether a slider can go to a square from which it would check the king
-    /// along a line, and which satisfies `accept`.
+    /// Whether a slider can go to a square, or capture on it, from which it would
+    /// check the king along a line, and which satisfies `accept`.
     #[inline(always)]
     pub fn check_by_slide(
         &self,
@@ -54,7 +55,8 @@ impl KingView {
         if slides & RIDER_AXES != 0 {
             return pos.any_crossing(id, slides, self.id, accept);
         }
-        let from = pos.node(id).at;
+        let node = pos.node(id);
+        let (from, side) = (node.at, node.piece.color());
         let (x, y) = (from.x, from.y);
         let (kx, ky) = (self.at.x, self.at.y);
         let (sum, difference) = (kx + ky, kx - ky);
@@ -93,15 +95,15 @@ impl KingView {
                     continue;
                 }
                 let Some(t) = t else { continue };
-                if t <= lo || t >= hi {
+                if t < lo || t > hi {
                     continue;
                 }
                 let s = square_on(axis, line_key(axis, from), t);
                 let v = along(view, s);
-                if self.low[view] < v
-                    && v < self.high[view]
+                if self.low[view] <= v
+                    && v <= self.high[view]
                     && s != from
-                    && pos.in_bounds(s)
+                    && pos.may_land(s, side)
                     && accept(s)
                 {
                     return true;

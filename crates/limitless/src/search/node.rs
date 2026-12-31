@@ -103,6 +103,9 @@ impl Search<'_> {
     /// Counts a node and decides whether the search has to stop.
     #[inline(always)]
     fn poll(&mut self) -> bool {
+        if self.w.stopped {
+            return true;
+        }
         self.w.nodes += 1;
         if self.w.nodes >= self.w.next_poll {
             self.w.next_poll = self.ctx.poll(self.w);

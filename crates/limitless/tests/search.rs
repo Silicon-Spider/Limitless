@@ -121,11 +121,7 @@ fn node_limits_are_exact() {
     for n in [1, 2, 100, 5000] {
         let v = engine().search(&pos, &nodes(n), |_| {});
         assert!(v.best.is_some(), "a legal move even after {n} nodes");
-        assert!(
-            (n..=n + 1).contains(&v.report.nodes),
-            "{} nodes instead of {n}",
-            v.report.nodes
-        );
+        assert_eq!(v.report.nodes, n);
     }
 }
 

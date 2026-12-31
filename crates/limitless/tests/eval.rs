@@ -2,9 +2,11 @@
 //! is, only what must not change it.
 
 use limitless::eval::{Evaluator, weights};
+use limitless::geometry::{Coord, Square};
 use limitless::movegen::Breadth;
-use limitless::piece::Color;
-use limitless::position::{Position, Setup};
+use limitless::outcome::Reason;
+use limitless::piece::{Color, Kind, Piece};
+use limitless::position::{Placement, Position, Setup};
 use limitless::rng::Rng;
 use limitless::variants;
 
@@ -200,7 +202,7 @@ fn a_hunt_is_never_worse_than_a_draw() {
     for army in [
         "K{x},0|K{x},2|R{x},7",
         "K{x},0|NR{x},2|NR{x},7|NR{x},4",
-        "K{x},0|B{x},2|B{x},7|N{x},4",
+        "K{x},0|B{x},2|B{x},7|N{x},4|N{x},5",
         "Q{x},0|Q{x},7",
     ] {
         let at = |x: i64| {
@@ -216,5 +218,117 @@ fn a_hunt_is_never_worse_than_a_draw() {
             near > middle && middle > far,
             "{army}: {near} {middle} {far}"
         );
+    }
+}
+
+/// King and one or two pieces against a lone king on an open board: the engine must
+/// believe in a win if, and only if, there is an arrangement that is mate.
+#[test]
+fn armies_that_can_mate_are_known() {
+    use Kind::*;
+    const REACH: Coord = 8;
+    const KINDS: [Kind; 16] = [
+        Knight,
+        Bishop,
+        Rook,
+        Queen,
+        Guard,
+        Hawk,
+        Chancellor,
+        Archbishop,
+        Amazon,
+        Camel,
+        Giraffe,
+        Zebra,
+        Knightrider,
+        Huygen,
+        Rose,
+        Centaur,
+    ];
+    const PREY: Square = Square { x: 0, y: 0 };
+    let position = |army: &[(Kind, Square)]| {
+        let place = |piece, at| Placement {
+            piece,
+            at,
+            special: false,
+        };
+        let mut pieces = vec![place(Piece::new(King, Color::Black), PREY)];
+        pieces.extend(
+            army.iter()
+                .map(|&(k, at)| place(Piece::new(k, Color::White), at)),
+        );
+        let setup = Setup {
+            rules: Default::default(),
+            turn: Color::Black,
+            pieces,
+            en_passant: None,
+            clock: 0,
+            fullmove: 1,
+        };
+        Position::new(&setup).unwrap()
+    };
+    let around = |r: Coord| (-r..=r).flat_map(move |x| (-r..=r).map(move |y| Square::new(x, y)));
+    // Which of the nine squares a piece takes away from the king if nothing is in
+    // the way, for all places where it does.
+    let views = |kind: Kind| -> Vec<(Square, u16)> {
+        let from = around(REACH).filter(|&at| at != PREY);
+        from.map(|at| {
+            let pos = position(&[(kind, at)]);
+            let (prey, id) = (pos.graph.at(PREY), pos.graph.at(at));
+            let taken = around(1).enumerate();
+            let mask = taken.fold(0, |m, (i, s)| m | (pos.attacks(id, s, prey) as u16) << i);
+            (at, mask)
+        })
+        .filter(|v| v.1 != 0)
+        .collect()
+    };
+    let kings: Vec<_> = views(King)
+        .into_iter()
+        .filter(|(at, _)| at.chebyshev(PREY) > 1)
+        .collect();
+    let views: Vec<_> = KINDS.iter().map(|&k| (k, views(k))).collect();
+
+    let is_mate = |army: &[(Kind, Square)]| {
+        let outcome = position(army).outcome();
+        outcome.is_some_and(|o| o.reason == Reason::Checkmate)
+    };
+    let mate_with_one = |(a, places): &(Kind, Vec<(Square, u16)>)| {
+        kings.iter().any(|&(k, seen)| {
+            let full = places.iter().filter(|p| p.1 | seen == 0x1ff && p.0 != k);
+            full.into_iter().any(|p| is_mate(&[(King, k), (*a, p.0)]))
+        })
+    };
+    let mate_with_two = |(a, places): &(Kind, Vec<(Square, u16)>), (b, others): &(Kind, _)| {
+        let others: &Vec<(Square, u16)> = others;
+        kings.iter().any(|&(k, seen)| {
+            places.iter().any(|&(p, mask)| {
+                let missing = 0x1ff & !(seen | mask);
+                let mut full = others.iter().filter(|q| q.1 & missing == missing);
+                p != k
+                    && full
+                        .any(|&(q, _)| q != p && q != k && is_mate(&[(King, k), (*a, p), (*b, q)]))
+            })
+        })
+    };
+    let far = [
+        Square::new(20, 21),
+        Square::new(31, 42),
+        Square::new(42, 50),
+    ];
+    for (i, a) in views.iter().enumerate() {
+        let believed = position(&[(King, far[0]), (a.0, far[1])]);
+        let needed = believed.promotions_needed_to_mate(Color::White);
+        assert_eq!(needed == Some(0), mate_with_one(a), "{:?}", a.0);
+        for b in &views[i..] {
+            let army = [(King, far[0]), (a.0, far[1]), (b.0, far[2])];
+            let needed = position(&army).promotions_needed_to_mate(Color::White);
+            assert_eq!(
+                needed == Some(0),
+                mate_with_two(a, b),
+                "{:?} {:?}",
+                a.0,
+                b.0
+            );
+        }
     }
 }

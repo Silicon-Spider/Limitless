@@ -19,7 +19,7 @@ mod view;
 pub mod weights;
 
 use crate::few::Few;
-use crate::geometry::{Coord, ORTHODOX_AXES, Square, along, line_key, orthodox_axis_between};
+use crate::geometry::{AXES, Coord, ORTHODOX_AXES, Square, along, line_key, orthodox_axis_between};
 use crate::graph::{Id, NONE};
 use crate::piece::{Color, KINDS, Kind, Piece};
 use crate::position::{Class, Position};
@@ -87,7 +87,8 @@ impl Trace {
 
 #[inline(always)]
 fn blend(total: S, phase: i32) -> i32 {
-    (total.mg * phase + total.eg * (PHASE_ONE - phase)) / PHASE_ONE
+    let (mg, eg, phase) = (total.mg as i64, total.eg as i64, phase as i64);
+    ((mg * phase + eg * (PHASE_ONE as i64 - phase)) / PHASE_ONE as i64) as i32
 }
 
 /// Scale of a lead that counts in full.
@@ -95,7 +96,7 @@ pub const FULL_SCALE: i32 = 64;
 
 #[inline(always)]
 fn scaled(lead: i32, scale: i32) -> i32 {
-    lead * scale / FULL_SCALE
+    (lead as i64 * scale as i64 / FULL_SCALE as i64) as i32
 }
 
 /// What the pass over all pieces found out about one piece.
@@ -108,32 +109,43 @@ struct Mark {
     cheapest: i32,
 }
 
-/// A pawn that no enemy pawn can stop, with its distance to promotion.
-#[derive(Clone, Copy, Default, Debug, PartialEq)]
-struct Passer {
-    at: Square,
-    distance: Coord,
-}
-
+/// What the pawn cache remembers. The key does not depend on where on the infinite
+/// board the position is, so squares are relative to the origin of the position.
 #[derive(Clone, Copy)]
 struct PawnEntry {
     key: u64,
     score: [S; 2],
-    passers: [Few<Passer, 6>; 2],
+    /// Pawns that no enemy pawn can stop.
+    passers: [Few<(i16, i16), 24>; 2],
     /// Mean of the positions of all pawns, in doubled coordinates.
     center: Option<Square>,
 }
 
 impl PawnEntry {
-    /// The same with all squares moved. The key does not depend on where on the
-    /// infinite board the position is, so entries store squares relative to the
-    /// origin of the position.
-    fn moved(mut self, dx: Coord, dy: Coord) -> PawnEntry {
-        for p in self.passers.iter_mut().flat_map(|p| p.iter_mut()) {
-            p.at = p.at.offset(dx, dy);
+    /// `None` if something does not fit, in which case it is simply not remembered.
+    fn new(
+        key: u64,
+        score: [S; 2],
+        passers: &[Vec<Square>; 2],
+        center: Option<Square>,
+        origin: Square,
+    ) -> Option<PawnEntry> {
+        let mut entry = PawnEntry {
+            key,
+            score,
+            passers: [Few::default(); 2],
+            center: center.map(|c| c.offset(-2 * origin.x, -2 * origin.y)),
+        };
+        for (short, list) in entry.passers.iter_mut().zip(passers) {
+            for p in list {
+                let x = i16::try_from(p.x - origin.x).ok()?;
+                let y = i16::try_from(p.y - origin.y).ok()?;
+                if !short.push((x, y)) {
+                    return None;
+                }
+            }
         }
-        self.center = self.center.map(|c| c.offset(2 * dx, 2 * dy));
-        self
+        Some(entry)
     }
 }
 
@@ -143,6 +155,7 @@ const PAWN_CACHE: usize = 1 << 12;
 pub struct Evaluator {
     weights: Weights,
     marks: Vec<Mark>,
+    passers: [Vec<Square>; 2],
     pawns: Vec<PawnEntry>,
     roam: Roam,
 }
@@ -168,6 +181,7 @@ impl Evaluator {
         Evaluator {
             weights,
             marks: Vec::new(),
+            passers: Default::default(),
             pawns: vec![empty; PAWN_CACHE],
             roam: Roam::default(),
         }
@@ -213,21 +227,26 @@ impl Evaluator {
         let key = pos.state().pawn_key;
         let slot = key as usize % PAWN_CACHE;
         let origin = pos.origin();
-        let entry = if !T::ON && self.pawns[slot].key == key {
-            self.pawns[slot].moved(origin.x, origin.y)
+        let entry = &self.pawns[slot];
+        let mut passers = std::mem::take(&mut self.passers);
+        passers.iter_mut().for_each(Vec::clear);
+        let center;
+        if !T::ON && entry.key == key {
+            pass.total = entry.score;
+            center = entry.center.map(|c| c.offset(2 * origin.x, 2 * origin.y));
+            for (list, short) in passers.iter_mut().zip(&entry.passers) {
+                let squares = short.iter();
+                list.extend(squares.map(|&(x, y)| origin.offset(x.into(), y.into())));
+            }
         } else {
-            let passers = Color::PLAYERS.map(|c| pass.pawn_structure(c));
-            let entry = PawnEntry {
-                key,
-                score: pass.total,
-                passers,
-                center: pawns::center(pos),
-            };
-            self.pawns[slot] = entry.moved(-origin.x, -origin.y);
-            entry
-        };
-        pass.total = entry.score;
-        let (passers, center) = (entry.passers, entry.center);
+            for (side, list) in Color::PLAYERS.into_iter().zip(&mut passers) {
+                pass.pawn_structure(side, list);
+            }
+            center = pawns::center(pos);
+            if let Some(e) = PawnEntry::new(key, pass.total, &passers, center, origin) {
+                self.pawns[slot] = e;
+            }
+        }
 
         let focus = pass.focus(center);
         for side in Color::PLAYERS {
@@ -253,8 +272,19 @@ impl Evaluator {
             tracer.finish(phase, scale, fixed);
         }
         self.marks = marks;
+        self.passers = passers;
         (score, tracer)
     }
+}
+
+/// How many pawns `side` can do without and still mate the enemy's lone king in the
+/// end. Negative if it cannot even if all of them promote. `None` if mating a lone
+/// king is not what the game is about.
+fn pawns_to_spare(pos: &Position, side: Color) -> Option<i32> {
+    let needed = pos.promotions_needed_to_mate(side)? as i32;
+    let distance = |id: &Id| pawns::promotion_distance(pos, side, pos.node(*id).at.y);
+    let pawns = pos.list(side, Class::Pawn).iter().filter_map(distance);
+    Some(pawns.count() as i32 - needed)
 }
 
 /// How much of a lead is likely to be converted, out of [`FULL_SCALE`].
@@ -266,35 +296,29 @@ impl Evaluator {
 fn winning_chances(pos: &Position, ahead: Color, officers: &[i32; 2]) -> i32 {
     const PLENTY: i32 = 3000;
     let own = officers[ahead.index()];
-    if own >= PLENTY || pos.list(ahead, Class::Pawn).len() > 3 {
+    let pawns = pos.list(ahead, Class::Pawn).len();
+    if own >= PLENTY || pawns > 3 {
         return FULL_SCALE;
     }
-    let Some(needed) = pos.promotions_needed_to_mate(ahead) else {
+    let Some(spare) = pawns_to_spare(pos, ahead) else {
         return FULL_SCALE;
     };
-    let pawns = pos
-        .list(ahead, Class::Pawn)
-        .iter()
-        .filter(|&&id| pawns::promotion_distance(pos, ahead, pos.node(id).at.y).is_some())
-        .count();
-    if pawns < needed {
-        return 4;
+    let theirs = officers[ahead.other().index()];
+    // Compare the table at the end of what `lab texel` prints.
+    let near = pos.rules.border.is_near();
+    match spare {
+        ..0 => 4,
+        // Nobody is left who could offer an exchange.
+        _ if theirs == 0 && pawns == 0 => FULL_SCALE,
+        // Enough to mate a lone king, but the last pieces will be exchanged.
+        _ if pawns == 0 => {
+            let (enough, most) = if near { (900, 48) } else { (PLENTY, 40) };
+            (FULL_SCALE * (own - theirs) / enough).clamp(12, most)
+        }
+        0 => 34,
+        1 if !near => 52,
+        _ => FULL_SCALE,
     }
-    if pawns > 0 {
-        return match pawns - needed {
-            0 => 34,
-            1 => 52,
-            _ => FULL_SCALE,
-        };
-    }
-    // Enough to mate a lone king, but the defender will offer exchanges.
-    let enough = if pos.rules.border.is_near() {
-        500
-    } else {
-        1500
-    };
-    let surplus = own - officers[ahead.other().index()];
-    (FULL_SCALE * surplus / enough).clamp(12, FULL_SCALE)
 }
 
 /// Lets the generic pass hand over what is not a count.
@@ -312,6 +336,33 @@ impl Finish for Trace {
         self.fixed = fixed;
     }
 }
+
+/// Which part of a line lies within the block of nine squares around a king: first
+/// and last position along the line, relative to the king's. Indexed by axis and by
+/// the difference of the line's key from the king's, plus three. Nothing if the
+/// first is greater than the last.
+const AROUND_KING: [[(i8, i8); 7]; AXES] = {
+    let mut table = [[(1, -1); 7]; AXES];
+    let mut axis = 0;
+    while axis < AXES {
+        let mut i = 0;
+        while i < 9 {
+            let s = Square::new(i / 3 - 1, i % 3 - 1);
+            let entry = &mut table[axis][(line_key(axis, s) + 3) as usize];
+            let t = along(axis, s) as i8;
+            if entry.0 > entry.1 {
+                *entry = (t, t);
+            } else if t < entry.0 {
+                entry.0 = t;
+            } else if t > entry.1 {
+                entry.1 = t;
+            }
+            i += 1;
+        }
+        axis += 1;
+    }
+    table
+};
 
 struct Pass<'a, T> {
     pos: &'a Position,
@@ -369,8 +420,7 @@ impl<T: Tracer> Pass<'_, T> {
     // -- pawns ---------------------------------------------------------------
 
     /// Everything about pawns that depends on nothing but pawns.
-    fn pawn_structure(&mut self, us: Color) -> Few<Passer, 6> {
-        let mut passers = Few::default();
+    fn pawn_structure(&mut self, us: Color, passers: &mut Vec<Square>) {
         let pos = self.pos;
         let can_promote =
             !pos.promotions(us).is_empty() && !pos.rules.promotion[us.index()].ranks.is_empty();
@@ -397,12 +447,11 @@ impl<T: Tracer> Pass<'_, T> {
             self.add(us, offset::pawn_distance + fine(distance), 1);
             if !f.stopped && !f.doubled {
                 self.add(us, offset::passed + fine(distance), 1);
-                let _ = passers.push(Passer { at, distance });
+                passers.push(at);
             } else if f.candidate {
                 self.add(us, offset::candidate + coarse(distance), 1);
             }
         }
-        passers
     }
 
     /// Marks what the pawns attack and protect.
@@ -430,16 +479,17 @@ impl<T: Tracer> Pass<'_, T> {
                     let hostile = !pos.node(target).piece.is(us);
                     let mark = &mut self.marks[target as usize];
                     if hostile {
-                        mark.attackers += 1;
+                        mark.attackers = mark.attackers.saturating_add(1);
                         mark.by_pawn = true;
                         mark.cheapest = nominal(Kind::Pawn);
                     } else {
-                        mark.defenders += 1;
+                        mark.defenders = mark.defenders.saturating_add(1);
                     }
                 }
             }
+            // It attacks a square next to the king.
             if let Some(k) = royal
-                && (at.x - k.x).abs() <= 1
+                && (at.x - k.x).abs() <= 2
                 && (at.y + us.forward() - k.y).abs() <= 1
             {
                 self.units[us.other().index()] += attack_units(Kind::Pawn);
@@ -450,24 +500,27 @@ impl<T: Tracer> Pass<'_, T> {
         }
     }
 
-    fn passers(&mut self, us: Color, passers: &Few<Passer, 6>) {
+    fn passers(&mut self, us: Color, passers: &[Square]) {
         let pos = self.pos;
         let ahead = 2 * COLUMNS + (us.forward() < 0) as usize;
-        for p in passers.iter() {
-            let front = pos.node(pos.graph.at(p.at)).link[ahead];
+        for &at in passers {
+            let Some(distance) = pawns::promotion_distance(pos, us, at.y) else {
+                continue;
+            };
+            let front = pos.node(pos.graph.at(at)).link[ahead];
             let free = match front {
                 NONE => Coord::MAX,
-                n => (pos.node(n).at.y - p.at.y).abs() - 1,
+                n => (pos.node(n).at.y - at.y).abs() - 1,
             };
-            if free >= p.distance {
-                self.add(us, offset::clear_way + coarse(p.distance), 1);
-                if self.runs_away(us, p) {
+            let goal = at.offset(0, us.forward() * distance);
+            if free >= distance {
+                self.add(us, offset::clear_way + coarse(distance), 1);
+                if self.runs_away(us, goal, distance) {
                     self.add(us, offset::runaway, 1);
                 }
             } else if free == 0 && !pos.node(front).piece.is(us) {
                 self.add(us, offset::blocked_passer, 1);
             }
-            let goal = p.at.offset(0, us.forward() * p.distance);
             for (i, side) in [us, us.other()].into_iter().enumerate() {
                 if let Some(k) = self.king_square(side) {
                     let d = k.chebyshev(goal).min(8);
@@ -478,19 +531,22 @@ impl<T: Tracer> Pass<'_, T> {
     }
 
     /// Whether a passed pawn with a clear way promotes before any enemy piece
-    /// can get there. Only decided when no slider is around, since those need no
-    /// time to arrive.
-    fn runs_away(&self, us: Color, p: &Passer) -> bool {
+    /// can get there. Only decided if they all have to walk: what slides, or jumps
+    /// at great distances, needs no time to arrive.
+    fn runs_away(&self, us: Color, goal: Square, distance: Coord) -> bool {
         let pos = self.pos;
         let them = us.other();
-        let far_reaching = [Kind::Huygen, Kind::Rose, Kind::RoyalQueen];
+        let quick = |&id: &Id| {
+            let kind = pos.kind(id);
+            kind.slides() != 0 || matches!(kind, Kind::Huygen | Kind::Rose)
+        };
         if !pos.list(them, Class::Slider).is_empty()
-            || far_reaching.iter().any(|&k| pos.count(them, k) > 0)
+            || pos.list(them, Class::Leaper).iter().any(quick)
+            || pos.list(them, Class::Royal).iter().any(quick)
         {
             return false;
         }
-        let goal = p.at.offset(0, us.forward() * p.distance);
-        let moves = p.distance + (pos.turn() == them) as Coord;
+        let moves = distance + (pos.turn() == them) as Coord;
         [Class::Leaper, Class::Royal]
             .into_iter()
             .flat_map(|class| pos.list(them, class))
@@ -532,9 +588,27 @@ impl<T: Tracer> Pass<'_, T> {
         let (a, b) = match (kings, pawns) {
             (Some(a), Some(b)) => (a, b),
             (Some(a), None) | (None, Some(a)) => (a, a),
-            (None, None) => (Square::new(0, 0), Square::new(0, 0)),
+            (None, None) => self.corners(),
         };
         Square::new(a.x + b.x, a.y + b.y)
+    }
+
+    /// Two opposite corners of the box around all pieces, in doubled coordinates.
+    #[cold]
+    fn corners(&self) -> (Square, Square) {
+        let pos = self.pos;
+        let mut all = pos.on_board().map(|id| pos.node(id).at);
+        let first = all.next().unwrap_or(Square::new(0, 0));
+        let (low, high) = all.fold((first, first), |(low, high), at| {
+            (
+                Square::new(low.x.min(at.x), low.y.min(at.y)),
+                Square::new(high.x.max(at.x), high.y.max(at.y)),
+            )
+        });
+        (
+            Square::new(2 * low.x, 2 * low.y),
+            Square::new(2 * high.x, 2 * high.y),
+        )
     }
 
     #[inline(always)]
@@ -542,12 +616,12 @@ impl<T: Tracer> Pass<'_, T> {
         let piece = self.pos.node(target).piece;
         let mark = &mut self.marks[target as usize];
         if piece.is(us) {
-            mark.defenders += 1;
+            mark.defenders = mark.defenders.saturating_add(1);
         } else {
             if mark.attackers == 0 || value < mark.cheapest {
                 mark.cheapest = value;
             }
-            mark.attackers += 1;
+            mark.attackers = mark.attackers.saturating_add(1);
         }
     }
 
@@ -588,17 +662,19 @@ impl<T: Tracer> Pass<'_, T> {
                 }
                 if matches!(kind, Kind::Huygen | Kind::Rose) {
                     self.irregular_contacts(id, value, us);
+                    bears_on_king = royal.is_some_and(|k| self.reaches_king(id, k));
                 }
                 // Compare with the scene of action in its finer coordinates.
                 let at = Square::new(4 * node.at.x, 4 * node.at.y);
                 if class == Class::Leaper && kind != Kind::Huygen {
                     remote += (at.chebyshev(focus) / 4 - 5).clamp(0, 14);
                 } else if class == Class::Slider {
+                    let far = |d: Coord| d.clamp(-1000, 1000);
+                    let away = Square::new(far(at.x - focus.x), far(at.y - focus.y));
                     let mut nearest = Coord::MAX;
-                    for axis in 0..ORTHODOX_AXES {
+                    for axis in 0..AXES {
                         if slides >> axis & 1 == 1 {
-                            let d = (line_key(axis, at) - line_key(axis, focus)).abs();
-                            nearest = nearest.min(d);
+                            nearest = nearest.min(line_key(axis, away).abs());
                         }
                     }
                     aside += (nearest / 4 - 3).clamp(0, 14);
@@ -672,21 +748,21 @@ impl<T: Tracer> Pass<'_, T> {
     #[inline(always)]
     fn passes_king(&self, id: Id, axis: usize, king: Square) -> bool {
         let node = self.pos.node(id);
-        let aside = (line_key(axis, node.at) - line_key(axis, king)).abs();
-        let reach = if axis < 2 {
-            1
-        } else if axis < 4 {
-            2
-        } else {
-            3
-        };
-        if aside > reach {
+        let aside = line_key(axis, node.at) - line_key(axis, king);
+        if aside.abs() > 3 {
             return false;
         }
-        let (t, tk) = (along(axis, node.at), along(axis, king));
-        let distance = (tk - t).abs();
-        let n = node.link[2 * axis + (tk < t) as usize];
-        n == NONE || (along(axis, self.pos.node(n).at) - t).abs() >= distance - 1
+        let (first, last) = AROUND_KING[axis][(aside + 3) as usize];
+        if first > last {
+            return false;
+        }
+        let from = along(axis, node.at) - along(axis, king);
+        let nearest = from.clamp(first.into(), last.into());
+        let distance = (nearest - from).abs();
+        let n = node.link[2 * axis + (nearest < from) as usize];
+        distance == 0
+            || n == NONE
+            || (along(axis, self.pos.node(n).at) - along(axis, node.at)).abs() >= distance
     }
 
     /// Visits the squares a leaper attacks.
@@ -707,7 +783,8 @@ impl<T: Tracer> Pass<'_, T> {
                 free += (!bounded || pos.rules.border.contains(to)) as i32;
             } else {
                 self.mark(target, us, value);
-                free += !pos.node(target).piece.is(us) as i32;
+                let piece = pos.node(target).piece;
+                free += (!piece.is(us) && piece.kind() != Kind::Void) as i32;
             }
             if let Some(k) = king {
                 bears |= to.chebyshev(k) <= 1;
@@ -732,6 +809,12 @@ impl<T: Tracer> Pass<'_, T> {
                 }
             }
         }
+    }
+
+    /// Whether a huygen or rose attacks a square next to the king.
+    #[cold]
+    fn reaches_king(&self, id: Id, king: Square) -> bool {
+        (-1..=1).any(|dx| (-1..=1).any(|dy| self.pos.attacks(id, king.offset(dx, dy), NONE)))
     }
 
     // -- relations -----------------------------------------------------------------

@@ -106,14 +106,14 @@ const T_IS_X: [bool; AXES] = [true, false, true, true, true, false, true, false]
 
 /// Identifies the line of family `axis` through a square.
 #[inline(always)]
-pub fn line_key(axis: usize, s: Square) -> Coord {
+pub const fn line_key(axis: usize, s: Square) -> Coord {
     let (a, b) = KEY_COEF[axis];
     a * s.x + b * s.y
 }
 
 /// Position of a square along its line of family `axis`.
 #[inline(always)]
-pub fn along(axis: usize, s: Square) -> Coord {
+pub const fn along(axis: usize, s: Square) -> Coord {
     if T_IS_X[axis] { s.x } else { s.y }
 }
 

@@ -705,8 +705,9 @@ impl Position {
         }
     }
 
-    /// Whether slider `id` can reach some square in one move from which it would
-    /// have a clear view of `target`, and which satisfies `accept`.
+    /// Whether slider `id` can reach some square in one move, perhaps by capturing,
+    /// from which it would have a clear view of `target`, and which satisfies
+    /// `accept`.
     pub fn any_crossing(
         &self,
         id: Id,
@@ -714,7 +715,8 @@ impl Position {
         target: Id,
         accept: impl Fn(Square) -> bool,
     ) -> bool {
-        let from = self.node(id).at;
+        let node = self.node(id);
+        let (from, side) = (node.at, node.piece.color());
         let t_at = self.node(target).at;
         for move_axis in axes_of(slides) {
             let (lo, hi) = self.free_range(id, move_axis);
@@ -727,12 +729,12 @@ impl Position {
                     continue;
                 };
                 let t = along(move_axis, p);
-                if t <= lo || t >= hi || p == from || p == t_at || !self.rules.border.contains(p) {
+                if t < lo || t > hi || p == from || p == t_at {
                     continue;
                 }
                 let (tlo, thi) = self.free_range(target, view_axis);
                 let v = along(view_axis, p);
-                if tlo < v && v < thi && accept(p) {
+                if tlo <= v && v <= thi && self.may_land(p, side) && accept(p) {
                     return true;
                 }
             }

@@ -18,7 +18,7 @@ pub(super) struct PawnFeatures {
     pub isolated: bool,
     /// Another own pawn is close in front.
     pub doubled: bool,
-    /// An enemy pawn stands on the way to promotion or guards it.
+    /// An enemy pawn stands on the way to promotion or guards a square of it.
     pub stopped: bool,
     /// Only guarded, and by no more enemy pawns than there are own pawns on the
     /// neighbouring files to help.
@@ -111,10 +111,10 @@ impl PawnFeatures {
         for &e in pos.list(us.other(), Class::Pawn) {
             let other = pos.node(e).at;
             let dy = (other.y - at.y) * forward;
-            if 0 < dy && dy <= distance {
+            if 0 < dy {
                 match other.x - at.x {
-                    -1 | 1 => guards += 1,
-                    0 => blocked = true,
+                    -1 | 1 => guards += (dy <= distance + 1) as u32,
+                    0 => blocked |= dy <= distance,
                     _ => {}
                 }
             }
@@ -204,10 +204,12 @@ impl PawnMap {
         };
         let beside = self.own[file - 1] | self.own[file + 1];
         let doubled = self.own[file] & ranks(1, DOUBLED_REACH) != 0;
-        let way = ranks(1, distance.min(64));
-        let blocked = self.enemy[file] & way != 0;
-        let guards =
-            (self.enemy[file - 1] & way).count_ones() + (self.enemy[file + 1] & way).count_ones();
+        let distance = distance.min(64);
+        let blocked = self.enemy[file] & ranks(1, distance) != 0;
+        // The square of promotion is guarded from the rank beyond it.
+        let ahead = ranks(1, distance + 1);
+        let guards = (self.enemy[file - 1] & ahead).count_ones()
+            + (self.enemy[file + 1] & ahead).count_ones();
         let behind = ranks(-NEIGHBOUR_REACH, 0);
         let helpers =
             (self.own[file - 1] & behind).count_ones() + (self.own[file + 1] & behind).count_ones();

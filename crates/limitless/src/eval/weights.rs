@@ -91,123 +91,123 @@ pub const COUNT: usize = std::mem::size_of::<Weights>() / std::mem::size_of::<S>
 weights! {
     /// Material, indexed by `Kind`.
     material[22] = [
-        s(70, 126),    // pawn
-        s(238, 325),   // knight
-        s(342, 416),   // bishop
-        s(462, 765),   // rook
-        s(1140, 1577), // queen
+        s(61, 127),    // pawn
+        s(230, 338),   // knight
+        s(331, 419),   // bishop
+        s(448, 780),   // rook
+        s(1142, 1606), // queen
         s(0, 0),       // king
-        s(152, 238),   // guard
-        s(389, 469),   // hawk
-        s(858, 1334),   // chancellor
-        s(727, 860),   // archbishop
-        s(1523, 1707), // amazon
+        s(144, 245),   // guard
+        s(370, 461),   // hawk
+        s(856, 1364),   // chancellor
+        s(720, 890),   // archbishop
+        s(1497, 1728), // amazon
         s(235, 215),   // camel
         s(220, 200),   // giraffe
         s(220, 205),   // zebra
-        s(594, 578),   // knightrider
-        s(253, 424),   // huygen
-        s(526, 449),   // rose
-        s(538, 552),   // centaur
+        s(571, 579),   // knightrider
+        s(234, 419),   // huygen
+        s(540, 456),   // rose
+        s(549, 546),   // centaur
         s(0, 0),       // royal queen
         s(0, 0),       // royal centaur
         s(0, 0),       // obstacle
         s(0, 0),       // void
     ];
     /// Bishops (or archbishops) on both square colours.
-    bishop_pair[1] = [s(51, 65)];
+    bishop_pair[1] = [s(51, 72)];
     /// Bonus for being on the move.
-    tempo[1] = [s(34, 7)];
+    tempo[1] = [s(33, 7)];
 
     /// Attacked and unprotected, indexed by class of the victim: pawn, minor,
     /// rook-like, queen-like.
-    hanging[4] = [s(-24, -58), s(-52, -55), s(-53, -46), s(-55, -44)];
+    hanging[4] = [s(-19, -64), s(-52, -55), s(-48, -47), s(-48, -41)];
     /// Officers attacked by something cheaper although protected, by class of
     /// the victim: minor, rook-like, queen-like.
-    outclassed[3] = [s(-44, -31), s(-56, -41), s(-65, -46)];
+    outclassed[3] = [s(-49, -31), s(-60, -43), s(-70, -46)];
     /// Attacked by a pawn, by class of the victim.
-    pawn_attack[4] = [s(-5, -6), s(-61, -33), s(-48, -44), s(-61, -40)];
-    /// Officers that nothing protects, attacked or not.
-    loose[1] = [s(-9, 4)];
+    pawn_attack[4] = [s(-4, -6), s(-60, -29), s(-44, -43), s(-57, -40)];
+    /// Officers that are neither attacked nor protected.
+    loose[1] = [s(-9, 6)];
     /// Attacked and protected, by nothing cheaper than itself.
-    contested[1] = [s(0, -8)];
+    contested[1] = [s(2, -8)];
     /// Pinned to a royal.
-    pinned[1] = [s(-19, -21)];
+    pinned[1] = [s(-16, -25)];
 
     /// Directions in which a slider sees no piece at all.
-    open_ray[1] = [s(1, 17)];
+    open_ray[1] = [s(-1, 21)];
     /// What a slider meets first in each of its directions: an own pawn, another
     /// own piece, an enemy pawn, another enemy piece, or an obstacle; one, two
     /// to three, four to seven, or more steps away.
     ray[20] = [
-        s(-13, -6), s(-5, -13), s(-9, -2), s(3, 2),
-        s(-13, -2), s(-6, -2), s(-7, 3), s(-6, 4),
-        s(-2, -1), s(-1, 2), s(0, 6), s(5, 4),
-        s(2, -2), s(5, 5), s(4, 6), s(16, 6),
-        s(-3, -3), s(-3, 0), s(-2, 3), s(-2, 1),
+        s(-15, -6), s(-8, -16), s(-11, -2), s(-1, 3),
+        s(-16, -1), s(-8, -1), s(-9, 4), s(-8, 5),
+        s(-2, -3), s(-4, 4), s(1, 6), s(7, 6),
+        s(-2, -4), s(5, 7), s(9, 5), s(18, 6),
+        s(-3, -3), s(-5, 0), s(-2, 4), s(-1, 3),
     ];
     /// Unhindered jumps of a leaper.
-    leaps[1] = [s(0, 7)];
+    leaps[1] = [s(-1, 8)];
     /// Squares of distance between a leaper and the scene of action, beyond the
     /// first few.
-    remote[1] = [s(-8, 2)];
+    remote[1] = [s(-8, 6)];
     /// The same for sliders, measured from the nearest of their lines.
-    aside[1] = [s(-3, 0)];
+    aside[1] = [s(-2, 0)];
     /// Closeness to the enemy king and to the own king, more for stronger pieces.
-    near_enemy[1] = [s(14, 14)];
-    near_own[1] = [s(2, -4)];
+    near_enemy[1] = [s(16, 16)];
+    near_own[1] = [s(1, -5)];
 
     /// Directions from the king along which an enemy slider could attack, by
     /// what stands there first: nothing; next to the king a pawn, another own
     /// piece; an own piece two or three squares away, or further; a harmless
     /// enemy piece or obstacle up to three squares away, or further.
-    king_ray[7] = [s(-20, -1), s(3, 5), s(13, -7), s(3, -13), s(-10, -12), s(11, 0), s(-14, 5)];
+    king_ray[7] = [s(-21, -4), s(4, 5), s(15, -8), s(3, -14), s(-10, -16), s(9, 0), s(-16, 4)];
     /// Own pieces right next to the king.
-    king_guard[1] = [s(12, 4)];
+    king_guard[1] = [s(11, 2)];
     /// Distance of the king from the pawns, beyond the first few squares.
-    king_remote[1] = [s(-9, -1)];
+    king_remote[1] = [s(-11, 0)];
     /// Danger to the king as a function of accumulated attack units: one group
     /// for each value up to 15, then coarser.
     king_danger[20] = [
-        s(4, -16), s(-8, 14), s(-13, 8), s(-27, -2), s(-23, -1), s(-61, -11), s(-63, -10), s(-80, -53),
-        s(-103, -36), s(-149, -43), s(-196, -53), s(-201, -60), s(-207, -75), s(-265, -89), s(-306, -102), s(-324, -116),
-        s(-381, -127), s(-445, -142), s(-415, -160), s(-501, -180),
+        s(1, -26), s(-12, 20), s(-15, 6), s(-33, -2), s(-17, 3), s(-62, -6), s(-62, -9), s(-76, -62),
+        s(-103, -38), s(-145, -42), s(-174, -52), s(-210, -60), s(-218, -74), s(-275, -90), s(-300, -102), s(-317, -116),
+        s(-372, -126), s(-443, -142), s(-394, -160), s(-502, -180),
     ];
 
     /// Pawns by distance to promotion: 1 to 7 squares, 8 to 10, 11 to 15, more.
     pawn_distance[10] = [
-        s(97, 108), s(44, 79), s(16, 48), s(-2, 26), s(-1, 5), s(1, 11), s(-7, -7), s(13, -15), s(-23, -19), s(-32, -15),
+        s(109, 108), s(49, 79), s(12, 51), s(-3, 25), s(-3, 5), s(-1, 16), s(-7, -8), s(17, -17), s(-24, -23), s(-37, -15),
     ];
     /// Additional value of passed pawns, by distance.
     passed[10] = [
-        s(83, 153), s(87, 132), s(81, 110), s(43, 60), s(14, 33), s(2, 22), s(0, 11), s(-3, -4), s(-9, 2), s(-13, 3),
+        s(76, 154), s(107, 139), s(85, 126), s(53, 66), s(9, 35), s(3, 18), s(-1, 11), s(-9, -6), s(-14, -2), s(-17, 2),
     ];
     /// Passed pawns with nothing at all on their way, by distance: up to 2, 4, 6,
     /// 10 squares, more.
-    clear_way[5] = [s(27, 59), s(-4, 41), s(2, 10), s(-3, -2), s(1, 2)];
+    clear_way[5] = [s(26, 74), s(-13, 46), s(3, 7), s(-11, -4), s(4, -1)];
     /// Pawns that could become passed with the help of their neighbours, by
     /// distance in the same groups.
-    candidate[5] = [s(37, 33), s(18, 18), s(-3, 11), s(-15, 3), s(11, -6)];
+    candidate[5] = [s(47, 32), s(16, 25), s(0, 11), s(-19, 2), s(10, -6)];
     /// Passed pawns that no enemy piece can catch.
-    runaway[1] = [s(153, 449)];
+    runaway[1] = [s(154, 473)];
     /// Pawns that are beyond their last promotion rank.
     spent[1] = [s(-46, -80)];
     /// Pawn protected by a pawn.
-    chained[1] = [s(10, 11)];
+    chained[1] = [s(11, 12)];
     /// Pawn beside a pawn.
-    phalanx[1] = [s(-1, 9)];
+    phalanx[1] = [s(1, 7)];
     /// No own pawn on the neighbouring files anywhere near.
-    isolated[1] = [s(0, -7)];
+    isolated[1] = [s(3, -8)];
     /// Own pawn in front.
-    doubled[1] = [s(6, -43)];
+    doubled[1] = [s(11, -46)];
     /// Pawns that cannot step forward because of an own piece, or because of
     /// something other than a pawn. (Pawns that block each other cancel out.)
-    blocked_pawn[2] = [s(-5, 3), s(-7, -19)];
+    blocked_pawn[2] = [s(-4, 3), s(-6, -23)];
     /// Passed pawn that is blocked by an enemy piece.
-    blocked_passer[1] = [s(10, -33)];
+    blocked_passer[1] = [s(22, -41)];
     /// King distance to passed pawns in the endgame: own and enemy king, per
     /// square up to eight.
-    passer_king[2] = [s(0, -4), s(-1, 12)];
+    passer_king[2] = [s(0, -5), s(0, 13)];
 }
 
 impl Weights {

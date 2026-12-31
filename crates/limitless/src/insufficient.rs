@@ -42,8 +42,9 @@ const fn with(bishops: (u8, u8), pieces: &'static [(Kind, u8)]) -> Limit {
 }
 
 use Kind::{
-    Amazon as AM, Archbishop as AR, Chancellor as CH, Guard as GU, Hawk as HA, Huygen as HU,
-    Knight as N, Knightrider as NR, Pawn as P, Queen as Q, Rook as R,
+    Amazon as AM, Archbishop as AR, Camel as CA, Centaur as CE, Chancellor as CH, Giraffe as GI,
+    Guard as GU, Hawk as HA, Huygen as HU, Knight as N, Knightrider as NR, Pawn as P, Queen as Q,
+    Rook as R, Rose as RO, Zebra as ZE,
 };
 
 const NOTHING: Limit = only(&[]);
@@ -143,6 +144,20 @@ const DRAWN_WITHOUT_KING: &[Limit] = &[
     with((MANY, 0), &[(N, 2)]),
 ];
 
+/// Armies that cannot mate either, although no draw is declared. Together with
+/// a king, each of these is helpless on an open board: no arrangement of the pieces
+/// is mate. (`tests/eval.rs` tries them all.)
+const HELPLESS_ALONE: &[Kind] = &[CA, GI, ZE, CE, RO];
+const HELPLESS_WITH_ROOK: &[Kind] = &[HA, HU, NR, CA, GI, ZE, RO];
+const HELPLESS_WITH_ARCHBISHOP: &[Kind] = &[NR, CA, GI, ZE, RO];
+/// Any two of these or of bishops, or two of a kind.
+const HELPLESS_IN_PAIRS: &[Kind] = &[N, NR, HA, HU, CA, GI, ZE, RO];
+
+/// The same for boards with borders, where the king can be driven to a corner:
+/// one of these is not enough even there, and neither are two knights. (Single
+/// pieces were tried out by solving the endings on 6x6 and 8x8 squares.)
+const HELPLESS_NEAR_BORDER: &[Kind] = &[NR, HU, CA, GI, ZE, RO];
+
 /// Above this many pieces nothing is ever declared drawn.
 pub const MAX_COUNTED_PIECES: usize = 10;
 const MAX_PROMOTABLE_PAWNS: usize = 2;
@@ -162,8 +177,8 @@ impl Army {
         } else {
             &mut self.count[kind.index()]
         };
-        *c = c.wrapping_add_signed(delta);
-        self.total = self.total.wrapping_add_signed(delta);
+        *c = c.saturating_add_signed(delta);
+        self.total = self.total.saturating_add_signed(delta);
     }
 
     fn has(&self, kind: Kind) -> u8 {
@@ -185,6 +200,26 @@ impl Army {
         let kings = self.has(Kind::King);
         let others = self.has(Kind::RoyalCentaur) + self.has(Kind::RoyalQueen);
         (kings <= 1 && others == 0).then_some(kings)
+    }
+
+    /// A king with one or two pieces that cannot mate a lone king, whatever the
+    /// rules say about it.
+    fn is_helpless(&self, near_border: bool) -> bool {
+        if self.single_king() != Some(1) || self.total > 3 {
+            return false;
+        }
+        let some = |kinds: &[Kind]| kinds.iter().map(|&k| self.has(k)).sum::<u8>();
+        match self.total - 1 {
+            1 if near_border => some(HELPLESS_NEAR_BORDER) == 1,
+            2 if near_border => self.has(N) == 2,
+            1 => some(HELPLESS_ALONE) == 1,
+            2 => {
+                some(HELPLESS_IN_PAIRS) + self.bishops[0] + self.bishops[1] == 2
+                    || self.has(R) == 1 && some(HELPLESS_WITH_ROOK) == 1
+                    || self.has(AR) == 1 && some(HELPLESS_WITH_ARCHBISHOP) == 1
+            }
+            _ => false,
+        }
     }
 
     /// Whether everything except `kings` royal kings fits into the limit.
@@ -265,7 +300,8 @@ impl Position {
             .copied()
             .max_by_key(|&k| crate::values::nominal(k));
         let mut needed = 0;
-        while needed < 3 && self.drawn(&army, &prey) {
+        let near = self.rules.border.is_near();
+        while needed < 3 && (self.drawn(&army, &prey) || army.is_helpless(near)) {
             needed += 1;
             army.add(best.unwrap_or(Kind::Pawn), 0, 1);
         }
