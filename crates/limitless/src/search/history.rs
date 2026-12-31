@@ -112,7 +112,10 @@ impl Histories {
 
     /// Lets old knowledge fade between moves of a game.
     pub fn age(&mut self) {
-        self.quiet.iter_mut().flatten().for_each(|v| *v = (*v as i32 * 3 / 4) as i16);
+        self.quiet
+            .iter_mut()
+            .flatten()
+            .for_each(|v| *v = (*v as i32 * 3 / 4) as i16);
         self.capture
             .iter_mut()
             .flatten()
@@ -140,15 +143,26 @@ impl Histories {
         let main = self.quiet[piece.index()][bucket(to)] as i32;
         let pawns = pos.state().pawn_key as usize % PAWN_STRUCTURES;
         let pawn = self.pawn[pawns][piece.index()][small_bucket(to)] as i32;
-        let c = |i: usize| self.continuation[self.continuation_index(contexts[i], piece, to)] as i32;
+        let c =
+            |i: usize| self.continuation[self.continuation_index(contexts[i], piece, to)] as i32;
         main + pawn + c(0) + c(1) + c(2) / 2
     }
 
     #[inline]
-    pub fn update_quiet(&mut self, pos: &Position, piece: Piece, to: Square, contexts: &[Context; 3], bonus: i32) {
+    pub fn update_quiet(
+        &mut self,
+        pos: &Position,
+        piece: Piece,
+        to: Square,
+        contexts: &[Context; 3],
+        bonus: i32,
+    ) {
         nudge(&mut self.quiet[piece.index()][bucket(to)], bonus);
         let pawns = pos.state().pawn_key as usize % PAWN_STRUCTURES;
-        nudge(&mut self.pawn[pawns][piece.index()][small_bucket(to)], bonus);
+        nudge(
+            &mut self.pawn[pawns][piece.index()][small_bucket(to)],
+            bonus,
+        );
         for &c in contexts {
             if c != Context::default() {
                 let i = self.continuation_index(c, piece, to);
@@ -164,7 +178,10 @@ impl Histories {
 
     #[inline(always)]
     pub fn update_capture(&mut self, piece: Piece, to: Square, victim: Kind, bonus: i32) {
-        nudge(&mut self.capture[piece.index()][small_bucket(to)][victim.index()], bonus);
+        nudge(
+            &mut self.capture[piece.index()][small_bucket(to)][victim.index()],
+            bonus,
+        );
     }
 
     // -- correction of the static evaluation -----------------------------------
@@ -225,7 +242,10 @@ mod tests {
         }
         assert!(e as i32 > LIMIT * 9 / 10 && e as i32 <= LIMIT);
         nudge(&mut e, -2000);
-        assert!((e as i32) < LIMIT - 1500, "a full entry reacts strongly to bad news");
+        assert!(
+            (e as i32) < LIMIT - 1500,
+            "a full entry reacts strongly to bad news"
+        );
         for _ in 0..1000 {
             nudge(&mut e, -LIMIT * 5);
         }
@@ -260,6 +280,10 @@ mod tests {
             let left = 60 - h.correction(&pos);
             h.update_correction(&pos, left, 8);
         }
-        assert!((h.correction(&pos) - 60).abs() <= 8, "{}", h.correction(&pos));
+        assert!(
+            (h.correction(&pos) - 60).abs() <= 8,
+            "{}",
+            h.correction(&pos)
+        );
     }
 }

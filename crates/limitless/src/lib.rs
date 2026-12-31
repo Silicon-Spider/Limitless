@@ -1,4 +1,5 @@
 pub mod attacks;
+pub mod bench;
 pub mod eval;
 pub mod few;
 pub mod geometry;
@@ -10,8 +11,10 @@ pub mod outcome;
 pub mod params;
 pub mod piece;
 pub mod position;
+pub mod protocol;
 pub mod rng;
 pub mod rules;
+pub mod search;
 pub mod see;
 pub mod tt;
 pub mod values;

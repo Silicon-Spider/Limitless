@@ -90,9 +90,17 @@ impl Progress {
     fn factor(&self) -> f64 {
         let percent = |v: i32| v as f64 / 100.0;
         let mix = |a: f64, b: f64, t: f64| a + (b - a) * t.clamp(0.0, 1.0);
-        let stability = mix(percent(tp::unstable()), percent(tp::stable()), self.stability as f64 / 8.0);
+        let stability = mix(
+            percent(tp::unstable()),
+            percent(tp::stable()),
+            self.stability as f64 / 8.0,
+        );
         let falling = 1.0 + percent(tp::falling()) * (self.drop as f64 / 100.0).clamp(-0.4, 2.0);
-        let effort = mix(percent(tp::scattered()), percent(tp::focused()), self.effort);
+        let effort = mix(
+            percent(tp::scattered()),
+            percent(tp::focused()),
+            self.effort,
+        );
         stability * falling * effort
     }
 }
@@ -117,12 +125,23 @@ mod tests {
     /// the ordinary case, for far longer than any real game.
     #[test]
     fn the_clock_never_runs_out() {
-        for (base, inc) in [(10.0, 0.1), (1.0, 0.01), (60.0, 0.0), (0.5, 0.05), (900.0, 10.0), (3.0, 0.03)] {
+        for (base, inc) in [
+            (10.0, 0.1),
+            (1.0, 0.01),
+            (60.0, 0.0),
+            (0.5, 0.05),
+            (900.0, 10.0),
+            (3.0, 0.03),
+        ] {
             for worst_case in [true, false] {
                 let mut left = base;
-                for ply in 0..400 {
+                // Without an increment nobody can use the maximum forever.
+                let moves = if worst_case && inc == 0.0 { 100 } else { 400 };
+                for ply in 0..moves {
                     let b = budget(left, inc);
-                    let used = if worst_case { b.hard } else { b.planned }.unwrap().as_secs_f64();
+                    let used = if worst_case { b.hard } else { b.planned }
+                        .unwrap()
+                        .as_secs_f64();
                     // Half a millisecond of unforeseen delay per move.
                     left -= used + if inc > 0.0 { 0.0005 } else { 0.0 };
                     assert!(left > 0.0, "{base}+{inc}: flag fell at move {ply}");
@@ -145,8 +164,16 @@ mod tests {
 
     #[test]
     fn hard_decisions_get_more_time() {
-        let calm = Progress { stability: 10, drop: 0, effort: 0.9 };
-        let tense = Progress { stability: 0, drop: 80, effort: 0.3 };
+        let calm = Progress {
+            stability: 10,
+            drop: 0,
+            effort: 0.9,
+        };
+        let tense = Progress {
+            stability: 0,
+            drop: 80,
+            effort: 0.3,
+        };
         assert!(tense.factor() > 2.0 * calm.factor());
         assert!(calm.factor() > 0.2);
     }

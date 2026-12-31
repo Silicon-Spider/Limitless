@@ -83,7 +83,9 @@ pub struct Table {
 }
 
 const MOVE_MASK: u64 = (1 << 48) - 1;
-const GENERATIONS: u8 = 32;
+/// Generations run from 1 to this and wrap around. Zero is never used, so that
+/// a stored entry can always be told from an empty slot.
+const GENERATIONS: u8 = 31;
 
 #[inline(always)]
 fn digest(b: u64) -> u64 {
@@ -100,7 +102,7 @@ impl Table {
         clusters.resize_with(count, Cluster::default);
         Table {
             clusters,
-            generation: 0,
+            generation: 1,
         }
     }
 
@@ -108,12 +110,12 @@ impl Table {
         for c in &mut self.clusters {
             *c = Cluster::default();
         }
-        self.generation = 0;
+        self.generation = 1;
     }
 
     /// Marks entries written so far as belonging to an older search.
     pub fn new_search(&mut self) {
-        self.generation = (self.generation + 1) % GENERATIONS;
+        self.generation = self.generation % GENERATIONS + 1;
     }
 
     #[inline(always)]
@@ -244,6 +246,24 @@ mod tests {
             assert_eq!(table.probe(key), Some(hit));
         }
         assert_eq!(table.probe(rng.next()), None);
+    }
+
+    #[test]
+    fn an_evaluation_alone_can_be_stored() {
+        let mut table = Table::new(1);
+        for i in 0..70 {
+            let hit = Hit {
+                mv: 0,
+                score: 0,
+                eval: -7,
+                depth: 0,
+                bound: Bound::None,
+                pv: false,
+            };
+            table.store(i, hit);
+            assert_eq!(table.probe(i), Some(hit), "generation {}", table.generation);
+            table.new_search();
+        }
     }
 
     #[test]

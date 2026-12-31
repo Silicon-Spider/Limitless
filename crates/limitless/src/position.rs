@@ -20,7 +20,7 @@ pub enum MoveKind {
     Castle,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Move {
     pub to: Square,
     /// The moving piece.

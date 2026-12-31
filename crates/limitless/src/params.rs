@@ -30,6 +30,49 @@ pub struct Parameter {
     pub step: i32,
 }
 
+/// Every table of parameters in the engine.
+fn tables() -> [&'static [Parameter]; 3] {
+    [
+        crate::search::params::sp::TABLE,
+        crate::search::params::tp::TABLE,
+        crate::values::value::TABLE,
+    ]
+}
+
+/// All tunable parameters.
+pub fn all() -> impl Iterator<Item = &'static Parameter> {
+    tables().into_iter().flatten()
+}
+
+/// Changes a parameter. Only possible in builds with the `tune` feature.
+pub fn set(name: &str, value: i32) -> Result<(), String> {
+    let p = all()
+        .find(|p| p.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("unknown option {name:?}"))?;
+    if !(p.min..=p.max).contains(&value) {
+        return Err(format!("{name} must lie between {} and {}", p.min, p.max));
+    }
+    #[cfg(feature = "tune")]
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        let values: [&[std::sync::atomic::AtomicI32]; 3] = [
+            &crate::search::params::sp::VALUES,
+            &crate::search::params::tp::VALUES,
+            &crate::values::value::VALUES,
+        ];
+        for (table, values) in tables().into_iter().zip(values) {
+            if let Some(i) = table.iter().position(|q| q.name == p.name) {
+                values[i].store(value, Relaxed);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(feature = "tune"))]
+    Err(format!(
+        "{name} is a constant in this build; compile with --features tune"
+    ))
+}
+
 /// Declares a module of parameters. See the module documentation.
 #[macro_export]
 macro_rules! parameters {
@@ -90,6 +133,21 @@ mod tests {
             alpha = 5, 0..=10, step 1;
             beta = -3, -30..=30, step 4;
         }
+    }
+
+    #[test]
+    fn names_are_unique_and_values_can_be_set_only_when_tuning() {
+        let mut names: Vec<_> = super::all().map(|p| p.name).collect();
+        let n = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), n);
+        assert!(super::set("no.such.parameter", 1).is_err());
+        assert!(super::set("search.rfp_depth", 1_000_000).is_err());
+        assert_eq!(
+            super::set("search.rfp_depth", 8).is_ok(),
+            cfg!(feature = "tune")
+        );
     }
 
     #[test]

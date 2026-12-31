@@ -36,7 +36,7 @@
 use crate::attacks::{CheckInfo, rose_path, rose_paths};
 use crate::geometry::{Coord, STEP, Square, along, is_prime, line_key, square_on};
 use crate::graph::{Dir, Id, NONE};
-use crate::piece::{Color, Kind, Piece, RIDER_AXES};
+use crate::piece::{Color, Kind, Piece, RIDER_AXES, leapers_by_offset};
 use crate::position::{Class, MIN_CASTLING_DISTANCE, Move, MoveKind, Position};
 use crate::values::nominal;
 
@@ -133,6 +133,23 @@ impl Position {
     #[inline(always)]
     fn is_obstacle(&self, id: Id) -> bool {
         self.node(id).piece.kind() == Kind::Obstacle
+    }
+
+    /// Captures of enemy pieces and promotions. Taking an obstacle wins nothing
+    /// and counts as a quiet move.
+    #[inline(always)]
+    pub fn is_tactical(&self, mv: Move) -> bool {
+        mv.promo.is_some() || mv.is_capture() && !self.is_obstacle(mv.other)
+    }
+
+    /// Whether a pawn of `by` attacks the square.
+    #[inline(always)]
+    pub fn is_pawn_attacked(&self, s: Square, by: Color) -> bool {
+        let pawn = Piece::new(Kind::Pawn, by);
+        [-1, 1].into_iter().any(|dx| {
+            let id = self.graph.at(s.offset(dx, -by.forward()));
+            id != NONE && self.node(id).piece == pawn
+        })
     }
 
     // -- arbitrary moves -------------------------------------------------------
@@ -486,10 +503,15 @@ impl Position {
     pub fn generate_quiets(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         self.pawn_quiets(breadth, out);
+        let targets = self.targets(us, breadth);
         for class in [Class::Leaper, Class::Royal] {
             for &id in self.list(us, class) {
                 let kind = self.kind(id);
+                let start = out.len();
                 self.leaper_moves(id, out, |t| t == NONE || self.is_obstacle(t));
+                if class == Class::Leaper {
+                    self.add_leaper_merits(kind, &targets, start, out);
+                }
                 match kind {
                     Kind::Huygen => self.huygen_quiets(id, breadth, out),
                     Kind::Rose => self.rose_moves(id, out, |t| t == NONE || self.is_obstacle(t)),
@@ -500,7 +522,25 @@ impl Position {
                 }
             }
         }
-        self.slider_quiets(breadth, out);
+        self.slider_quiets(breadth, &targets, out);
+    }
+
+    /// Credits leaps from which the piece attacks something worthwhile.
+    fn add_leaper_merits(&self, kind: Kind, targets: &[Target], start: usize, out: &mut MoveList) {
+        let price = nominal(kind);
+        for t in targets {
+            let merit = t.merit(price);
+            if merit == 0 {
+                continue;
+            }
+            let at = self.node(t.id).at;
+            for c in &mut out.0[start..] {
+                let hits = leapers_by_offset(at.x - c.mv.to.x, at.y - c.mv.to.y);
+                if hits >> kind.index() & 1 == 1 {
+                    c.merit += merit;
+                }
+            }
+        }
     }
 
     fn pawn_quiets(&self, breadth: Breadth, out: &mut MoveList) {
@@ -569,10 +609,9 @@ impl Position {
     }
 
     /// Candidate squares for the sliding part of all pieces of the side to move.
-    fn slider_quiets(&self, breadth: Breadth, out: &mut MoveList) {
+    fn slider_quiets(&self, breadth: Breadth, targets: &[Target], out: &mut MoveList) {
         let us = self.turn();
         let them = us.other();
-        let targets = self.slider_targets(us, breadth);
         for class in [Class::Slider, Class::Leaper, Class::Royal] {
             for &id in self.list(us, class) {
                 let slides = self.kind(id).slides();
@@ -586,15 +625,11 @@ impl Position {
                 }
                 self.short_steps(id, slides, breadth, out);
                 let price = nominal(self.kind(id));
-                for t in &targets {
+                for t in targets {
                     if t.id == id {
                         continue;
                     }
-                    let merit = if t.loose {
-                        t.value
-                    } else {
-                        (t.value - price).max(0)
-                    };
+                    let merit = t.merit(price);
                     // Attacking something that is protected and cheaper than
                     // the attacker achieves nothing.
                     if merit > 0 || breadth != Breadth::Narrow {
@@ -608,8 +643,8 @@ impl Position {
         }
     }
 
-    /// Pieces that sliders of the side to move may want to line up with.
-    fn slider_targets(&self, us: Color, breadth: Breadth) -> Vec<Target> {
+    /// Pieces that the side to move may want to attack or protect.
+    fn targets(&self, us: Color, breadth: Breadth) -> Vec<Target> {
         let them = us.other();
         let mut list = Vec::with_capacity(32);
         if breadth == Breadth::Complete {
@@ -1126,12 +1161,25 @@ impl Position {
     }
 }
 
-/// A piece that a slider may want to attack or protect.
+/// A piece worth attacking or protecting.
 struct Target {
     id: Id,
     value: i32,
     /// Not protected (enemy) or in need of protection (own).
     loose: bool,
+}
+
+impl Target {
+    /// What attacking (or protecting) the piece achieves for an attacker of a
+    /// given price.
+    #[inline(always)]
+    fn merit(&self, price: i32) -> i32 {
+        if self.loose {
+            self.value
+        } else {
+            (self.value - price).max(0)
+        }
+    }
 }
 
 /// Merit of a move that gives check.
