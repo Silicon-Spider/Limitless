@@ -69,6 +69,31 @@ happens in 5% of the cases. The statistics are checked against published results
 of other projects and against an independent high-precision implementation
 (`crates/lab/data/stats_vectors.json`).
 
+## Reading a report
+
+This is the end of a real test, the second fit of the evaluation weights:
+
+```
+Elo    +42.47 ± 27.06   nElo +47.51 ± 29.92   (95%)   LOS 99.9%
+Games  518 : +246 =89 -183   draws 17.2%   White wins 42.5%   173 plies on average
+Pairs  [32, 27, 104, 38, 58] (0, ½, 1, 1½, 2 points)   won/lost 1.63
+LLR    +3.151   bounds (-2.94, +2.94)   nElo [0, 20]
+new    depth 5.05   83 knps   27 ms per move
+base   depth 5.12   83 knps   27 ms per move
+Ends   Material adjudication 361, Checkmate 64, Threefold repetition 36, ...
+```
+
+* *Pairs* is what everything else is calculated from. In 104 pairs each side got one
+  point; the new version won both games 58 times and lost both 32 times.
+* *LLR* has crossed the upper bound, so the test has passed.
+* *new* and *base* show whether one side searches deeper or faster. A change to the
+  evaluation that costs speed shows here.
+* *White wins* and *draws* tell something about the openings, not about the engines.
+* The Elo estimate is what it is: about 40, give or take 27, and on the high side
+  because the test stopped as soon as it looked good.
+
+A table with the results of each variant follows.
+
 ## Which bounds, how long
 
 `lab plan` shows what a test costs before it is run. With the default bounds:
