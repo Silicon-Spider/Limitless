@@ -1219,10 +1219,13 @@ const SIDE: usize = 2 * WINDOW as usize + 1;
 /// Below this many squares each one taken away counts [`CLOSING_IN`] times more.
 const CLOSE: i32 = 40;
 const CLOSING_IN: i32 = 6;
-/// Every square of distance between the king and its hunters costs this much.
+/// What every square counts by which a hunter is closer to the prey than
+/// [`FAR`]. It has to be a bonus for being near, not a penalty for being far,
+/// or else an army that is far away would rather give up a piece for a draw.
 /// The king has to walk the whole way himself and is needed for almost every
-/// mate; sliders help from afar. Found with `lab mates`: with less, armies
-/// enjoy the space they control and never get around to the mate.
+/// mate; sliders help from afar. The values were found with `lab mates`: with
+/// less, armies enjoy the space they control and never get around to the mate.
+const FAR: Coord = 40;
 const PULL_KING: i32 = 15;
 const PULL_LEAPER: i32 = 8;
 const PULL_SLIDER: i32 = 1;
@@ -1253,7 +1256,7 @@ impl Roam {
                 } else {
                     PULL_SLIDER
                 };
-                bonus -= pull * node.at.chebyshev(k).min(40) as i32;
+                bonus += pull * (FAR - node.at.chebyshev(k)).max(0) as i32;
             }
             return if hunter == Color::White {
                 bonus

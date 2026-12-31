@@ -191,3 +191,30 @@ fn leads_that_cannot_win_are_worth_little() {
     let army = score("w (8|1) K0,0|Q5,5|Q6,6|R7,7|k20,25|n22,23");
     assert!(army > 2000, "{army}");
 }
+
+/// Hunting a lone king is always better than a draw, however far away the
+/// hunters are, and gets better as they approach.
+#[test]
+fn a_hunt_is_never_worse_than_a_draw() {
+    let score = |icn: &str| Evaluator::new().evaluate(&Position::from_icn(icn).unwrap());
+    for army in [
+        "K{x},0|K{x},2|R{x},7",
+        "K{x},0|NR{x},2|NR{x},7|NR{x},4",
+        "K{x},0|B{x},2|B{x},7|N{x},4",
+        "Q{x},0|Q{x},7",
+    ] {
+        let at = |x: i64| {
+            score(&format!(
+                "w {}|k3,{}",
+                army.replace("{x}", &x.to_string()),
+                -5
+            ))
+        };
+        let (near, middle, far) = (at(12), at(25), at(2000));
+        assert!(far > 0, "{army}: {far}");
+        assert!(
+            near > middle && middle > far,
+            "{army}: {near} {middle} {far}"
+        );
+    }
+}
