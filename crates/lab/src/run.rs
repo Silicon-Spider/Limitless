@@ -321,7 +321,7 @@ fn open_log(path: &Path) -> Result<(File, Vec<Pair>), String> {
         .append(true)
         .open(path)
         .map_err(error)?;
-    if !claim(&log) {
+    if !claim_soon(&log) {
         return Err(format!(
             "{} is in use; the run is still going on",
             path.display()
@@ -386,6 +386,18 @@ pub fn claim(file: &File) -> bool {
     }
 }
 
+/// Like [`claim`], but with a little patience. While another program is being
+/// started, it holds copies of everything that is open here for a moment, even of
+/// a file that has been closed in the meantime.
+fn claim_soon(file: &File) -> bool {
+    (0..40).any(|_| {
+        claim(file) || {
+            std::thread::sleep(Duration::from_millis(25));
+            false
+        }
+    })
+}
+
 /// Keeps two timed matches from disturbing each other on one machine.
 pub struct MachineLock(File);
 
@@ -400,7 +412,7 @@ impl MachineLock {
             .truncate(false)
             .open(&path)
             .map_err(error)?;
-        if !claim(&file) {
+        if !claim_soon(&file) {
             let mut pid = String::new();
             let _ = file.read_to_string(&mut pid);
             return Err(format!(

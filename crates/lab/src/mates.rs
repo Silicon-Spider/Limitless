@@ -180,7 +180,7 @@ fn play(mut pos: Position, nodes: [u64; 2], cap: usize) -> Result<usize, String>
 pub fn run(mut args: Args) -> Result<i32, String> {
     let nodes: u64 = args.or("nodes", 10_000)?;
     let defender: u64 = args.or("defender-nodes", nodes)?;
-    let starts: u64 = args.or("starts", 4)?;
+    let starts = args.or("starts", 4u64)?.max(1);
     let distance: i64 = args.or("distance", 13)?;
     let cap: usize = args.or("max-plies", 200)?;
     let seed: u64 = args.or("seed", 1)?;

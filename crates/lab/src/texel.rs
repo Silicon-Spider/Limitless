@@ -25,7 +25,7 @@ use limitless::icn;
 use limitless::piece::Color;
 use limitless::position::Position;
 use limitless::rng::Rng;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// One training position.
@@ -34,13 +34,17 @@ struct Sample {
     counts: Vec<(u16, i16)>,
     /// Share of the middlegame, 0 to 1.
     phase: f32,
-    /// Share of a lead that counts.
+    /// Share of a lead that counts, for whoever is ahead.
     scale: f32,
     /// Score that does not depend on the weights.
     fixed: f32,
     /// What the evaluation should predict: 1 for a White win.
     target: f32,
     weight: f32,
+    /// The game it is from: number, result, and whether a border is near.
+    game: u32,
+    result: f32,
+    border: bool,
 }
 
 /// Result expected from a score, if `scale` centipawns are worth 10:1.
@@ -234,6 +238,9 @@ fn load(
                                 target: (blend * result + (1.0 - blend) * sigmoid(cp as f64, scale))
                                     as f32,
                                 weight: 1.0,
+                                game: data.games as u32,
+                                result: result as f32,
+                                border: pos.rules.border.is_near(),
                             });
                         }
                     }
@@ -275,6 +282,52 @@ fn load(
         return Err("not enough positions".into());
     }
     Ok(data)
+}
+
+/// Compares prediction and outcome where the evaluation takes only a part of a
+/// lead for real, or adds something for hunting a lone king. These rules have no
+/// weights and are not fitted, but here one can see whether they are right.
+fn endings(samples: &[Sample], w: &[[f64; 2]], scale: f64) -> Vec<String> {
+    #[derive(Default)]
+    struct Group {
+        games: BTreeSet<u32>,
+        positions: usize,
+        predicted: f64,
+        actual: f64,
+    }
+    let mut groups: BTreeMap<(bool, bool, u8), Group> = BTreeMap::new();
+    for s in samples {
+        let share = (s.scale * FULL_SCALE as f32).round() as u8;
+        if share as i32 == FULL_SCALE && s.fixed == 0.0 {
+            continue;
+        }
+        let p = sigmoid(predict(s, w), scale);
+        // From the point of view of the side that is ahead.
+        let (p, t) = if p < 0.5 {
+            (1.0 - p, 1.0 - s.result as f64)
+        } else {
+            (p, s.result as f64)
+        };
+        let kind = (s.border, s.fixed != 0.0, share);
+        let g = groups.entry(kind).or_default();
+        g.games.insert(s.game);
+        g.positions += 1;
+        g.predicted += p;
+        g.actual += t;
+    }
+    let line = |(&(border, hunt, share), g): (&(bool, bool, u8), &Group)| {
+        let n = g.positions as f64;
+        format!(
+            "{share:>5}/{FULL_SCALE} {:>7} {:>5} {:>7} {:>10} {:>10.2} {:>8.2}",
+            if border { "yes" } else { "" },
+            if hunt { "yes" } else { "" },
+            g.games.len(),
+            g.positions,
+            g.predicted / n,
+            g.actual / n
+        )
+    };
+    groups.iter().map(line).collect()
 }
 
 /// Finds the scale at which scores best predict results.
@@ -417,9 +470,22 @@ pub fn tune(mut args: Args) -> Result<i32, String> {
     if !never.is_empty() {
         println!("\nnot covered by the data, unchanged: {}", never.join(", "));
     }
+    println!("\nEndings in which not the whole lead counts, or a lone king is hunted:");
+    println!("   share  border  hunt   games  positions  predicted   actual");
+    let after = to_vector(&tuned);
+    endings(&data.training, &after, scale)
+        .iter()
+        .for_each(|l| println!("{l}"));
+
     if let Some(path) = apply {
         let source =
             std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        if rewrite(&source, &weights::DEFAULT)? != source {
+            return Err(format!(
+                "{path} has other weights than the engine that this lab was built with; \
+                 build the lab again, or else the changes would be lost"
+            ));
+        }
         std::fs::write(&path, rewrite(&source, &tuned)?)
             .map_err(|e| format!("cannot write {path}: {e}"))?;
         println!("\nNew weights written to {path}. Now test them: lab sprt --base HEAD");
@@ -498,6 +564,9 @@ mod tests {
                 fixed: rng.below(100) as f32 - 50.0,
                 target: rng.unit() as f32,
                 weight: 0.5 + rng.unit() as f32,
+                game: 0,
+                result: 0.5,
+                border: false,
             })
             .collect();
         let w = to_vector(&weights::DEFAULT);

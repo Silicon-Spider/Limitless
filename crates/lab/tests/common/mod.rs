@@ -203,9 +203,15 @@ impl Room {
         };
         let status = status.unwrap();
         let took = start.elapsed();
-        // The program waits for its engines, unless it was killed itself.
-        if status.signal().is_some() {
-            wait_until("engines have to follow", || self.processes().is_empty());
+        // What has been killed needs a moment to disappear, and more than that if the
+        // program was killed itself and could not wait for its engines.
+        let patience = match status.signal() {
+            Some(_) => DEADLINE,
+            None => Duration::from_secs(2),
+        };
+        let end = Instant::now();
+        while !self.processes().is_empty() && end.elapsed() < patience {
+            std::thread::sleep(Duration::from_millis(5));
         }
         let left = self.processes();
         assert!(left.is_empty(), "left behind: {left:?}\n{text}");

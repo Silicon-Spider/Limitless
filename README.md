@@ -12,8 +12,8 @@ Written from scratch in Rust, without dependencies.
   the origin and a quadrillion squares away from it.
 * **Knows the rules.** All pieces of the website (knightriders, huygens and roses
   included), several kings or none, world borders, all win conditions, and the
-  draws the website declares. Legal moves have been compared with the website's
-  own code in about a thousand positions.
+  draws the website declares. Moves and results have been compared with the
+  website's own code in thousands of random games.
 * **Built to be measured.** Every change can be tested with one command that
   builds both versions, plays games with reversed colours from varied openings,
   and says whether the change is an improvement.
@@ -32,8 +32,8 @@ Play from the command line (the engine speaks UCI, with moves as `x,y>x,y`):
 printf 'position variant Classical moves 5,2>5,4\ngo movetime 1000\n' | ./target/release/limitless
 ```
 
-See how fast it is on your machine, and its *signature*, a count of nodes that
-changes when the way it plays does:
+See how fast it is on your machine, and its *signature*, a count of nodes. Two
+builds with the same count search the same trees, at least to the depth of the test:
 
 ```bash
 ./target/release/limitless bench
