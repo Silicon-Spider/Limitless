@@ -13,8 +13,8 @@ parameters! {
 
         // Whole-node pruning.
         /// Reverse futility: static surplus per ply that ends the node.
-        rfp_margin = 69, 30..=160, step 9;
-        rfp_improving = 62, 0..=160, step 10;
+        rfp_margin = 78, 30..=160, step 9;
+        rfp_improving = 52, 0..=160, step 10;
         rfp_depth = 8, 4..=12, step 1;
         razor_base = 260, 80..=600, step 35;
         razor_slope = 240, 60..=500, step 30;
@@ -31,21 +31,21 @@ parameters! {
         probcut_depth = 5, 4..=9, step 1;
         /// Depth from which nodes without a table move are searched one ply
         /// less deep: nodes that matter, and others.
-        iir_depth = 4, 2..=8, step 1;
+        iir_depth = 5, 2..=8, step 1;
         iir_depth_all = 5, 2..=10, step 1;
 
         // Move pruning.
-        lmp_base = 6, 1..=12, step 1;
+        lmp_base = 7, 1..=12, step 1;
         /// Quiet moves allowed per squared depth, in percent.
         lmp_scale = 118, 30..=250, step 14;
-        futility_base = 128, 20..=300, step 18;
+        futility_base = 137, 20..=300, step 18;
         futility_slope = 95, 30..=220, step 12;
         see_quiet = 38, 8..=100, step 6;
         see_capture = 119, 30..=250, step 14;
         /// Loss up to which a capture still counts as good.
         good_capture = 30, 0..=150, step 15;
         /// Depth from which quiet slider moves are generated more generously.
-        wide_depth = 6, 2..=12, step 1;
+        wide_depth = 7, 2..=12, step 1;
         /// History below which a quiet move is skipped, per ply.
         history_prune = 2900, 800..=8000, step 400;
 
@@ -70,18 +70,18 @@ parameters! {
         singular_margin = 22, 6..=60, step 4;
         double_margin = 18, 0..=80, step 6;
         /// Checks are extended up to this remaining depth.
-        check_depth = 5, 0..=8, step 1;
+        check_depth = 6, 0..=8, step 1;
 
         // Histories.
         bonus_slope = 165, 50..=400, step 20;
         bonus_max = 1700, 500..=4000, step 170;
-        malus_slope = 214, 50..=500, step 24;
+        malus_slope = 226, 50..=500, step 24;
         malus_max = 1500, 400..=4000, step 170;
 
         // Ordering of quiet moves, in history units per centipawn.
-        merit_weight = 8, 0..=60, step 3;
+        merit_weight = 11, 0..=60, step 3;
         /// What giving check is worth, in centipawns of attacked material.
-        check_merit = 480, 0..=1200, step 90;
+        check_merit = 570, 0..=1200, step 90;
         escape_weight = 13, 0..=40, step 2;
         pawn_reach_weight = 9, 0..=50, step 3;
 
@@ -121,7 +121,7 @@ parameters! {
         /// Planned time when the best move has just changed.
         unstable = 150, 100..=300, step 14;
         /// Extra time per pawn by which the score has dropped.
-        falling = 45, 0..=150, step 9;
+        falling = 50, 0..=150, step 9;
         /// Planned time if all effort went into the best move.
         focused = 48, 20..=100, step 6;
         /// Planned time if hardly any effort went into it.

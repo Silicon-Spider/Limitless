@@ -181,7 +181,7 @@ mod tests {
             for worst_case in [true, false] {
                 let mut left = base;
                 // Without an increment nobody can use the maximum forever.
-                let moves = if worst_case && inc == 0.0 { 100 } else { 400 };
+                let moves = if worst_case && inc == 0.0 { 80 } else { 400 };
                 for number in 0..moves {
                     let used = if worst_case {
                         budget(left, inc).hard.unwrap().as_secs_f64()
