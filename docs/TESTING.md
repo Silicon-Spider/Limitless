@@ -109,9 +109,9 @@ but do not notice that a change costs speed.
    looks promising. The SPRT decides when it is over; that is what makes its error
    rates true.
 3. Inconclusive is not a pass.
-4. If you test ten ideas that are worth nothing, expect one of them to pass every
-   other time. Prefer ideas with a reason behind them, and test again what looks
-   too good.
+4. If you test ten ideas that are worth nothing, the chance that at least one of
+   them passes is 40%. Prefer ideas with a reason behind them, and test again what
+   looks too good.
 5. The Elo estimate at the end of a passed test is too high on average, because
    tests stop at lucky moments. Measure progress between versions with a separate
    match of fixed length: `lab match --base v1 --new HEAD --max-games 4000`.

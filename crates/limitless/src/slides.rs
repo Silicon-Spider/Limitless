@@ -16,6 +16,7 @@ use crate::graph::{Id, NONE};
 use crate::movegen::{Breadth, Candidate, MoveList, axes_of};
 use crate::piece::Kind;
 use crate::position::{Class, Move, Position};
+use crate::search::params::sp;
 use crate::values::nominal;
 
 /// A piece worth attacking or protecting, with the lines through it.
@@ -43,9 +44,6 @@ impl Target {
         }
     }
 }
-
-/// Merit of a move that gives check.
-const CHECK_MERIT: i32 = 300;
 
 /// Squares already chosen on one line of travel. Indexed by the low bits of the
 /// position along the line; clashes are resolved by searching.
@@ -115,7 +113,7 @@ impl Position {
             let kind = self.kind(id);
             // A royal is worth attacking whether protected or not.
             if kind.is_royal() {
-                add(id, CHECK_MERIT, true);
+                add(id, sp::check_merit(), true);
             } else {
                 add(id, nominal(kind), !self.is_piece_attacked(id, them));
             }

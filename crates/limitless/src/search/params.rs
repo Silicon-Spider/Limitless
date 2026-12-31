@@ -92,6 +92,8 @@ parameters! {
 
         // Ordering of quiet moves, in history units per centipawn.
         merit_weight = 14, 0..=60, step 3;
+        /// What giving check is worth, in centipawns of attacked material.
+        check_merit = 300, 0..=1200, step 90;
         escape_weight = 9, 0..=40, step 2;
         pawn_reach_weight = 12, 0..=50, step 3;
 
