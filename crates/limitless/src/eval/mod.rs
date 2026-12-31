@@ -210,7 +210,7 @@ impl Evaluator {
         };
 
         // Pawns, from the cache if possible.
-        let key = pos.state().pawn_key ^ pos.rules_key();
+        let key = pos.state().pawn_key;
         let slot = key as usize % PAWN_CACHE;
         let origin = pos.origin();
         let entry = if !T::ON && self.pawns[slot].key == key {

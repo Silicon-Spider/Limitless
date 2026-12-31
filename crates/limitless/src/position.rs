@@ -106,7 +106,7 @@ pub struct LastMove {
 pub struct State {
     /// Hash of everything that distinguishes positions.
     pub key: u64,
-    /// Hash of the pawns alone.
+    /// Hash of the pawns alone (and of the rules).
     pub pawn_key: u64,
     /// Hash of all other pieces, per side.
     pub piece_key: [u64; 2],
@@ -202,22 +202,10 @@ impl Setup {
 
     /// The same position somewhere else on the plane.
     pub fn shifted(&self, dx: Coord, dy: Coord) -> Setup {
-        let mut out = self.map(|s| s.offset(dx, dy));
-        for p in &mut out.rules.promotion {
-            p.ranks.iter_mut().for_each(|r| *r += dy);
+        Setup {
+            rules: self.rules.shifted(dx, dy),
+            ..self.map(|s| s.offset(dx, dy))
         }
-        let b = &mut out.rules.border;
-        for (edge, d) in [
-            (&mut b.left, dx),
-            (&mut b.right, dx),
-            (&mut b.bottom, dy),
-            (&mut b.top, dy),
-        ] {
-            if edge.abs() < COORD_LIMIT {
-                *edge += d;
-            }
-        }
-        out
     }
 
     /// The same position seen in a mirror, left and right exchanged.
@@ -284,7 +272,6 @@ pub struct Position {
     /// Promotions worth considering per side, best first.
     promotions: [Vec<Kind>; 2],
     /// Hash of the rules, for caches that outlive a game.
-    rules_key: u64,
     /// The border is not just a formality.
     bounded: bool,
     /// How many times in a row each side has been in check when it was to move,
@@ -293,6 +280,21 @@ pub struct Position {
     /// Centre of the initial position. Hashes and stored moves are relative to
     /// it, so that play does not depend on where on the plane the game is.
     origin: Square,
+}
+
+/// Largest value of the clock and of the move number that a position can start with.
+const MAX_COUNTER: u32 = 1 << 30;
+
+/// Hash of the rules. It is part of every key, because the same arrangement of
+/// pieces means something else with a border nearby or without promotion. Like the
+/// squares of the pieces, those of the rules are measured from `origin`: a game has
+/// the same keys wherever on the plane it is played.
+fn rules_key(rules: &Rules, origin: Square) -> u64 {
+    // Only the hill does not move.
+    let hill = rules.wins.iter().any(|w| w.has(Wins::KING_OF_THE_HILL));
+    let fixed = hill.then_some(origin);
+    let rules = rules.shifted(-origin.x, -origin.y);
+    zobrist::text(&format!("{rules:?} {fixed:?}"))
 }
 
 impl Position {
@@ -306,6 +308,18 @@ impl Position {
         }
         if setup.turn == Color::Neutral {
             return Err("side to move must be White or Black".into());
+        }
+        if setup.clock.max(setup.fullmove) > MAX_COUNTER {
+            return Err("a move counter is too large".into());
+        }
+        let too_far = |v: Coord| v.abs() > COORD_LIMIT;
+        if setup
+            .rules
+            .promotion
+            .iter()
+            .any(|p| p.ranks.iter().any(|&r| too_far(r)))
+        {
+            return Err("a promotion rank is too far away".into());
         }
         let rider = |k: Kind| k.slides() & RIDER_AXES != 0;
         let rider_axes = setup.pieces.iter().any(|p| rider(p.piece.kind()))
@@ -329,13 +343,14 @@ impl Position {
                 }
             }
         }
+        let rules_key = rules_key(&rules, origin);
         let mut pos = Position {
             graph: Graph::new(setup.pieces.len(), rider_axes),
             rules,
             turn: setup.turn,
             state: State {
-                key: 0,
-                pawn_key: 0,
+                key: rules_key,
+                pawn_key: rules_key,
                 piece_key: [0; 2],
                 clock: setup.clock,
                 ep: None,
@@ -351,14 +366,13 @@ impl Position {
             game_plies: 0,
             lost_rights: Vec::new(),
             promotions: [0, 1].map(|c| sensible_promotions(&setup.rules.promotion[c].kinds)),
-            rules_key: zobrist::text(&format!("{:?}", setup.rules)),
             bounded: setup.rules.border != crate::rules::Border::NONE,
             check_runs: [0; 2],
             origin,
         };
         for p in &setup.pieces {
             let (kind, color) = (p.piece.kind(), p.piece.color());
-            if p.at.x.abs() > COORD_LIMIT || p.at.y.abs() > COORD_LIMIT {
+            if too_far(p.at.x) || too_far(p.at.y) {
                 return Err(format!(
                     "coordinates of {:?} at {} are too large",
                     p.piece, p.at
@@ -390,6 +404,9 @@ impl Position {
             // The pawn that just double-stepped stands one step beyond the
             // target square, seen from its own side. It may have promoted.
             let mover = setup.turn.other();
+            if pos.graph.at(target) != NONE || !setup.rules.border.contains(target) {
+                return Err(format!("en passant target {target} is not an empty square"));
+            }
             let pawn = pos.graph.at(target.offset(0, mover.forward()));
             if pawn == NONE || !pos.graph.node(pawn).piece.is(mover) {
                 return Err(format!("nothing to capture en passant for target {target}"));
@@ -462,12 +479,6 @@ impl Position {
         let id = self.graph.at(s);
         self.in_bounds(s)
             && (id == NONE || !self.node(id).piece.is(side) && self.kind(id) != Kind::Void)
-    }
-
-    /// Hash of the rules this game is played by.
-    #[inline(always)]
-    pub fn rules_key(&self) -> u64 {
-        self.rules_key
     }
 
     /// Full-move number. A full move is complete when both sides have moved

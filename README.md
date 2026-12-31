@@ -74,9 +74,9 @@ position variant Space moves 4,-30>4,-29
 position icn w 0/100 1 (8|1) K5,1+|k5,8+|R1,1+|p4,7+
 ```
 
-`limitless` also understands `bench [depth]`, `perft <depth>`, `eval`, `d` (print
-the position) and `params` (list the tunable parameters). Options are `Hash`,
-`Threads` and `Move Overhead`.
+`limitless` also understands `bench [depth]`, `perft <depth>` (for boards with borders
+all around), `eval`, `d` (print the position) and `params` (list the tunable
+parameters). Options are `Hash`, `Threads` and `Move Overhead`.
 
 ## Licence
 

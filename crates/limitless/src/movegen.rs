@@ -40,6 +40,7 @@ use crate::piece::{Color, Kind, Piece, leapers_by_offset};
 use crate::position::{Class, MIN_CASTLING_DISTANCE, Move, MoveKind, Position};
 use crate::slides::Target;
 use crate::values::nominal;
+use std::collections::HashSet;
 
 /// A generated move with the tactical merit the generator already knows about.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,6 +93,10 @@ enum Promote {
 /// A huygen's quiet moves are tried up to this distance; captures and checks
 /// are found at any distance.
 const HUYGEN_QUIET_REACH: Coord = 13;
+
+/// How far to look when everything else has failed. Between numbers of 60 bits
+/// there is always a prime within this distance.
+const LONG_WAY: Coord = 2000;
 
 /// How many quiet slider moves to consider.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -260,7 +265,9 @@ impl Position {
         let step = if dir == 0 { 1 } else { -1 };
         if self.rules.must_avoid_check(us) {
             let them = us.other();
-            if self.is_piece_attacked(id, them)
+            // The partner can be a royal, too, and must not flee from a check
+            // this way either.
+            if self.in_check(us)
                 || self.is_square_attacked(node.at.offset(step, 0), them, id)
                 || self.is_square_attacked(node.at.offset(2 * step, 0), them, id)
             {
@@ -502,7 +509,13 @@ impl Position {
                     self.add_leaper_merits(kind, &targets, start, out);
                 }
                 match kind {
-                    Kind::Huygen => self.huygen_quiets(id, breadth, out),
+                    Kind::Huygen => {
+                        let reach = match breadth {
+                            Breadth::Complete => breadth.full_ray(),
+                            _ => HUYGEN_QUIET_REACH,
+                        };
+                        self.huygen_quiets(id, reach, out);
+                    }
                     Kind::Rose => self.rose_moves(id, out, |t| t == NONE || self.is_obstacle(t)),
                     _ => {}
                 }
@@ -571,18 +584,15 @@ impl Position {
         }
     }
 
-    fn huygen_quiets(&self, id: Id, breadth: Breadth, out: &mut MoveList) {
+    fn huygen_quiets(&self, id: Id, reach: Coord, out: &mut MoveList) {
         let from = self.node(id).at;
         for dir in 0..4 {
             let blocker = self.huygen_blocker(id, dir);
             let limit = blocker.map_or(Coord::MAX, |(_, d)| d);
             let (dx, dy) = [(1, 0), (-1, 0), (0, 1), (0, -1)][dir];
-            for d in 2.. {
+            for d in 2..=reach {
                 let to = from.offset(d * dx, d * dy);
-                if d >= limit
-                    || !self.rules.border.contains(to)
-                    || breadth != Breadth::Complete && d > HUYGEN_QUIET_REACH
-                {
+                if d >= limit || !self.rules.border.contains(to) {
                     break;
                 }
                 if is_prime(d) {
@@ -658,9 +668,10 @@ impl Position {
 
     /// Slides of a royal: the first few unattacked squares in each direction.
     ///
-    /// Each enemy piece spoils only a bounded number of squares of a ray, unless
-    /// it attacks along that very ray, so looking a bounded distance ahead
-    /// finds a safe square whenever there is one.
+    /// An enemy piece spoils no more than five squares of a ray (a centaur does),
+    /// unless it attacks along that very ray, so looking a bounded distance ahead
+    /// finds a safe square whenever there is one. Huygens on the ray spoil squares
+    /// at prime distances, which are few, but may be the first.
     pub(crate) fn royal_slides(&self, id: Id, slides: u8, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         let them = us.other();
@@ -669,7 +680,8 @@ impl Position {
         let horizon = if breadth == Breadth::Complete {
             breadth.full_ray()
         } else {
-            16 + 4 * self.pieces(them).count() as Coord
+            let huygens = self.count(them, Kind::Huygen);
+            (16 + 5 * self.pieces(them).count() as Coord) * (1 + huygens as Coord)
         };
         for dir in slide_dirs(slides) {
             let axis = dir / 2;
@@ -746,12 +758,14 @@ impl Position {
                 self.royal_slides(id, slides, breadth, out);
             }
         }
-        // Two checks on one royal cannot both be answered by another piece. (One
-        // piece checking two royals can be, and is listed once for each.)
+        // Taken en passant, one pawn disappears and another blocks a line, which
+        // can answer two checks at once.
+        self.en_passant_captures(breadth, out);
+        // Nothing else can, if there is only one royal. (One piece checking two
+        // royals can be answered, and is listed once for each.)
         if info.checkers.len() > 1 && !info.irregular && !info.several_royals {
             return;
         }
-        self.en_passant_captures(breadth, out);
         for &checker in &info.checkers[..] {
             self.captures_of(checker, breadth, out);
             let (c, royal) = (self.node(checker), self.node(info.royal));
@@ -854,8 +868,9 @@ impl Position {
         }
     }
 
-    /// Non-royal moves to any square strictly between two squares on a line.
-    /// The squares in between are empty (or, for a huygen's line, may not be).
+    /// Non-royal moves to any square strictly between a checker `a` and a royal `b`
+    /// on a line. The squares in between are empty (or, for a huygen's line, may
+    /// not be).
     fn interpositions(
         &self,
         axis: usize,
@@ -904,13 +919,17 @@ impl Position {
                             }
                         }
                         if line_key(axis, node.at) == key {
-                            let low = along(axis, a).min(along(axis, b));
-                            for t in low + 1..low + steps.min(100) {
-                                let p = square_on(axis, key, t);
-                                if self.graph.at(p) == NONE && self.attacks(id, p, NONE) {
-                                    out.push(Move::new(id, p, NONE));
-                                }
-                            }
+                            let start = along(axis, b);
+                            let sign = (along(axis, a) - start).signum();
+                            let reach = steps.min(breadth.full_ray().max(LONG_WAY));
+                            let most = match breadth {
+                                Breadth::Complete => usize::MAX,
+                                _ => 8,
+                            };
+                            let landings = (1..reach)
+                                .map(|d| square_on(axis, key, start + sign * d))
+                                .filter(|&p| self.graph.at(p) == NONE && self.attacks(id, p, NONE));
+                            out.extend(landings.take(most).map(|p| Move::new(id, p, NONE)));
                         }
                     }
                     Kind::Rose => self.rose_moves(id, out, |t| t == NONE),
@@ -949,31 +968,86 @@ impl Position {
 
     // -- everything at once ----------------------------------------------------------------
 
-    /// All legal candidate moves, for the root, tests and tools.
-    pub fn legal_candidates(&mut self, breadth: Breadth) -> Vec<Move> {
-        let info = self.check_info();
-        let us = self.turn();
+    /// Candidate moves of every sort, legal or not.
+    fn candidates(&self, info: &CheckInfo, breadth: Breadth) -> MoveList {
         let mut moves = MoveList::with_capacity(128);
-        if info.in_check() && self.rules.must_avoid_check(us) {
-            self.generate_evasions(&info, breadth, &mut moves);
+        if info.in_check() && self.rules.must_avoid_check(self.turn()) {
+            self.generate_evasions(info, breadth, &mut moves);
         } else {
             self.generate_captures(breadth, &mut moves);
             self.generate_quiets(breadth, &mut moves);
         }
-        let mut out: Vec<Move> = Vec::with_capacity(moves.len());
-        for Candidate { mv, .. } in moves.0 {
-            if self.is_legal(mv, &info) && !out.contains(&mv) {
-                out.push(mv);
+        moves
+    }
+
+    /// Slides and prime jumps to all squares within a long distance.
+    ///
+    /// If any slide of a piece in a direction is legal, then normally the shortest
+    /// one is, or else the one that blocks a check. It is different when an enemy
+    /// huygen or rose is involved, since only some of the squares on its way block
+    /// it. This list is for the case that nothing else was legal.
+    fn long_slides(&self) -> MoveList {
+        let us = self.turn();
+        let mut moves = MoveList::default();
+        for class in [Class::Slider, Class::Leaper] {
+            for &id in self.list(us, class) {
+                let node = self.node(id);
+                let kind = node.piece.kind();
+                for dir in slide_dirs(kind.slides()) {
+                    let axis = dir / 2;
+                    let sign = 1 - 2 * (dir as Coord & 1);
+                    let (key, t) = (line_key(axis, node.at), along(axis, node.at));
+                    for d in 1..=self.room(id, dir).min(LONG_WAY) {
+                        moves.push(Move::new(id, square_on(axis, key, t + sign * d), NONE));
+                    }
+                }
+                if kind == Kind::Huygen {
+                    self.huygen_quiets(id, LONG_WAY, &mut moves);
+                }
             }
+        }
+        moves
+    }
+
+    /// All legal candidate moves, for the root, tests and tools. Empty only if
+    /// there is no legal move.
+    pub fn legal_candidates(&mut self, breadth: Breadth) -> Vec<Move> {
+        let info = self.check_info();
+        let moves = self.candidates(&info, breadth);
+        let mut out = self.legal_ones(&moves, &info);
+        if out.is_empty() && info.irregular {
+            out = self.legal_ones(&self.long_slides(), &info);
         }
         out
     }
 
+    /// The legal moves of a list, each once.
+    fn legal_ones(&mut self, moves: &MoveList, info: &CheckInfo) -> Vec<Move> {
+        let mut seen = HashSet::with_capacity(moves.len());
+        moves
+            .0
+            .iter()
+            .map(|c| c.mv)
+            .filter(|&mv| self.is_legal(mv, info) && seen.insert((mv.id, mv.to, mv.promo)))
+            .collect()
+    }
+
     /// Whether the side to move has any legal move at all.
     pub fn has_legal_move(&mut self) -> bool {
+        let info = self.check_info();
         // Candidates include a shortest step in every direction, and a move
         // that is legal at all is legal for a shortest step, so this is exact.
-        !self.legal_candidates(Breadth::Wide).is_empty()
+        let moves = self.candidates(&info, Breadth::Wide);
+        moves.0.iter().any(|c| self.is_legal(c.mv, &info))
+            || info.irregular && {
+                let moves = self.long_slides();
+                moves.0.iter().any(|c| self.is_legal(c.mv, &info))
+            }
+    }
+
+    /// Whether [`Breadth::Complete`] really means every legal move.
+    pub fn is_countable(&self) -> bool {
+        self.rules.border.is_within(Breadth::Complete.full_ray())
     }
 }
 
@@ -996,7 +1070,7 @@ pub(crate) fn axes_of(mut mask: u8) -> impl Iterator<Item = usize> {
 }
 
 /// Number of positions reached after `depth` half-moves, counting every legal
-/// move. Finite only on bounded boards or with few open lines.
+/// move. Only makes sense if [`Position::is_countable`].
 pub fn perft(pos: &mut Position, depth: u32) -> u64 {
     let moves = pos.legal_candidates(Breadth::Complete);
     if depth <= 1 {

@@ -25,19 +25,26 @@ const fn constant(n: u64) -> u64 {
     (z ^ (z >> 31)) | 1
 }
 
+/// A constant to combine coordinates with. The upper two bits of a coordinate are
+/// always equal, those of a salt never are, so the result cannot be zero. (Zero
+/// times anything would be the same key for a whole file or rank.)
+const fn salt(n: u64) -> u64 {
+    constant(n) & !(1 << 63) | 1 << 62
+}
+
 /// Two constants per packed piece value.
 static PIECE_SALT: [(u64, u64); 96] = {
     let mut t = [(0, 0); 96];
     let mut i = 0;
     while i < 96 {
-        t[i] = (constant(2 * i as u64), constant(2 * i as u64 + 1));
+        t[i] = (salt(2 * i as u64), salt(2 * i as u64 + 1));
         i += 1;
     }
     t
 };
 
 const FINAL: u64 = constant(1000);
-const EP_SALT: (u64, u64) = (constant(1001), constant(1002));
+const EP_SALT: (u64, u64) = (salt(1001), salt(1002));
 const SPECIAL_SALT: u64 = constant(1003);
 /// XORed into the key when Black is to move.
 pub const BLACK_TO_MOVE: u64 = constant(1004);
@@ -92,6 +99,17 @@ mod tests {
         for x in -150..150 {
             for y in -150..150 {
                 assert!(seen.insert(en_passant(Square::new(x, y))));
+            }
+        }
+    }
+
+    /// Even on the squares whose coordinates cancel out the salt as far as possible.
+    #[test]
+    fn no_file_or_rank_is_degenerate() {
+        const RANGE: i64 = 1 << 60;
+        for (a, b) in PIECE_SALT.into_iter().chain([EP_SALT]) {
+            for s in [a, b] {
+                assert!(!(-RANGE..RANGE).contains(&(s as i64)));
             }
         }
     }

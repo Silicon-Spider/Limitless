@@ -26,6 +26,12 @@ impl Border {
         self.left <= s.x && s.x <= self.right && self.bottom <= s.y && s.y <= self.top
     }
 
+    /// Whether the playable area is finite, and no more than `most` squares wide
+    /// and high.
+    pub fn is_within(&self, most: Coord) -> bool {
+        self.right - self.left < most && self.top - self.bottom < most
+    }
+
     /// Whether some side is close enough to help with giving mate. Within this
     /// distance the rules use a different notion of insufficient material.
     pub fn is_near(&self) -> bool {
@@ -126,6 +132,26 @@ impl Default for Rules {
 }
 
 impl Rules {
+    /// The same rules for a position that is moved to another place.
+    pub fn shifted(&self, dx: Coord, dy: Coord) -> Rules {
+        let mut out = self.clone();
+        for p in &mut out.promotion {
+            p.ranks.iter_mut().for_each(|r| *r += dy);
+        }
+        let b = &mut out.border;
+        for (edge, d) in [
+            (&mut b.left, dx),
+            (&mut b.right, dx),
+            (&mut b.bottom, dy),
+            (&mut b.top, dy),
+        ] {
+            if edge.abs() < COORD_LIMIT {
+                *edge += d;
+            }
+        }
+        out
+    }
+
     /// Whether `side` must keep its royals out of check, i.e. the opponent can
     /// win by checkmate.
     #[inline(always)]

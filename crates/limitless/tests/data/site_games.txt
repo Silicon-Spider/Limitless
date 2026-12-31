@@ -418,3 +418,56 @@ icn	w K0,0+|R5,0+|R-2,0+|k9,9|n30,30
 start	-
 move	5,0>5,1 - - -
 final	b 1 K0,0|R-2,0+|k9,9|n30,30|R5,1
+game	only a huygen jumping over its king far out can block
+icn	w K0,0|HU9,0|vo1,1|vo0,1|vo-1,1|vo1,-1|vo0,-1|vo-1,-1|vo1,0|r-370355,0|k500,500
+start	-
+move	9,0>-2,0 - - -
+final	b 1 K0,0|vo1,1|vo0,1|vo-1,1|vo1,-1|vo0,-1|vo-1,-1|vo1,0|r-370355,0|k500,500|HU-2,0
+game	only a shift to a prime distance far from the huygen can block
+icn	w K0,0|vo1,0|vo0,1|vo-1,0|vo0,-1|vo1,1|vo-1,1|vo1,-1|vo-1,-1|R6,0|vo17,0|hu127,0|k40,41
+start	-
+illegal	6,0>7,0
+move	6,0>14,0 - - -
+final	b 1 K0,0|vo1,0|vo0,1|vo-1,0|vo0,-1|vo1,1|vo-1,1|vo1,-1|vo-1,-1|vo17,0|hu127,0|k40,41|R14,0
+game	a rook pinned by a rose has to go four squares
+icn	w K0,0|vo1,0|vo0,1|vo-1,0|vo0,-1|vo1,1|vo-1,1|vo1,-1|vo-1,-1|R5,2|ro6,0|vo5,-2|k40,40
+start	-
+illegal	5,2>4,2
+move	5,2>1,2 - - -
+final	b 1 K0,0|vo1,0|vo0,1|vo-1,0|vo0,-1|vo1,1|vo-1,1|vo1,-1|vo-1,-1|ro6,0|vo5,-2|k40,40|R1,2
+game	en passant answers two checks at once
+icn	b 4,3 (8|1) k5,5|vo4,5|vo6,5|vo4,6|vo5,6|vo6,6|vo6,4|vo5,4|P4,4|R4,-5|p3,4|NR3,1|K40,40
+start	-
+move	3,4>4,3 - capture -
+final	w 1 (8|1) k5,5|vo4,5|vo6,5|vo4,6|vo5,6|vo6,6|vo6,4|vo5,4|R4,-5|NR3,1|K40,40|p4,3
+game	a royal queen has to run past twenty centaurs
+icn	w RQ0,0|vo-1,0|vo-1,1|vo0,1|vo1,1|vo-1,-1|vo0,-1|vo1,-1|ce3,1|ce8,1|ce13,1|ce18,1|ce23,1|ce28,1|ce33,1|ce38,1|ce43,1|ce48,1|ce53,1|ce58,1|ce63,1|ce68,1|ce73,1|ce78,1|ce83,1|ce88,1|ce93,1|ce98,1|k0,900
+start	-
+illegal	0,0>50,0
+move	0,0>101,0 - - -
+final	b 1 vo-1,0|vo-1,1|vo0,1|vo1,1|vo-1,-1|vo0,-1|vo1,-1|ce3,1|ce8,1|ce13,1|ce18,1|ce23,1|ce28,1|ce33,1|ce38,1|ce43,1|ce48,1|ce53,1|ce58,1|ce63,1|ce68,1|ce73,1|ce78,1|ce83,1|ce88,1|ce93,1|ce98,1|k0,900|RQ101,0
+game	no castling with a royal queen in check
+icn	w K8,0+|RQ0,0+|r0,9|k-4,30
+start	-
+illegal	8,0>6,0
+move	0,0>1,0 - - -
+move	-4,30>-4,31 - - -
+move	8,0>9,0 - - -
+final	b 2 r0,9|RQ1,0|k-4,31|K9,0
+game	castling with a royal queen
+icn	w K8,0+|RQ0,0+|r9,9|k-4,30
+start	-
+move	8,0>6,0 - - -
+final	b 1 r9,9|k-4,30|K6,0|RQ7,0
+game	a huygen on a special file is not in the same place twice
+icn	w K-412268354897948391,0|hu412268354897948391,0|k0,5|N0,-5|N0,-9|r0,9
+start	-
+move	-412268354897948391,0>-412268354897948391,1 - - -
+move	412268354897948391,0>412268354897948391,2 - - -
+move	-412268354897948391,1>-412268354897948391,0 - - -
+move	412268354897948391,2>412268354897948391,4 - - -
+move	-412268354897948391,0>-412268354897948391,1 - - -
+move	412268354897948391,4>412268354897948391,6 - - -
+move	-412268354897948391,1>-412268354897948391,0 - - -
+move	412268354897948391,6>412268354897948391,8 - - -
+final	w 5 k0,5|N0,-5|N0,-9|r0,9|K-412268354897948391,0|hu412268354897948391,8

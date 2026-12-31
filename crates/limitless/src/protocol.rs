@@ -7,8 +7,9 @@
 //! bestmove 5,2>5,4
 //! ```
 //!
-//! Besides the standard commands there are `bench [depth]`, `perft <depth>`,
-//! `eval`, `d` (show the position) and `params` (list the tunable parameters).
+//! Besides the standard commands there are `bench [depth]`, `perft <depth>` (for
+//! boards with borders all around), `eval`, `d` (show the position) and `params`
+//! (list the tunable parameters).
 
 use crate::eval::Evaluator;
 use crate::icn;
@@ -59,8 +60,10 @@ pub fn parse_position(text: &str) -> Result<Position, String> {
         .trim()
         .split_once(' ')
         .ok_or("position needs arguments")?;
-    let (start, moves) = match rest.split_once(" moves") {
-        Some((s, m)) => (s, m),
+    // Tags may contain anything, even this word.
+    let tags = rest.rfind(']').map_or(0, |i| i + 1);
+    let (start, moves) = match rest[tags..].find(" moves") {
+        Some(i) => (&rest[..tags + i], &rest[tags + i + " moves".len()..]),
         None => (rest, ""),
     };
     let mut pos = match kind {
@@ -109,7 +112,12 @@ pub fn parse_limits(text: &str, turn: Color) -> Result<Limits, String> {
             "movetime" => limits.move_time = Some(Duration::from_millis(positive)),
             "depth" => limits.depth = Some(value.clamp(1, 1000) as i32),
             "nodes" => limits.nodes = Some(positive.max(1)),
-            _ => return Err(format!("unknown search limit {word:?}")),
+            _ => {
+                return Err(format!(
+                    "unknown search limit {word:?}; known are wtime, btime, winc, binc, \
+                     movetime, depth, nodes and infinite"
+                ));
+            }
         }
     }
     if let Some(t) = time[turn.index()] {
@@ -217,9 +225,10 @@ pub fn run() {
     // Reading happens on its own thread, so that `stop` gets through while the
     // main thread is searching.
     std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
+        for line in std::io::stdin().lock().split(b'\n') {
             let Ok(line) = line else { break };
-            let line = line.trim().to_string();
+            // Names of players come in all sorts of encodings.
+            let line = String::from_utf8_lossy(&line).trim().to_string();
             let command = line.split_whitespace().next().unwrap_or("");
             match command {
                 "stop" => {
@@ -275,18 +284,7 @@ impl Session {
             "position" => self.set_position(rest.trim()),
             "go" => self.go(rest),
             "bench" => self.bench(rest),
-            "perft" => rest
-                .trim()
-                .parse()
-                .map_err(|_| "perft needs a depth".into())
-                .map(|depth: u32| {
-                    let start = Instant::now();
-                    let n = perft(&mut self.pos, depth);
-                    say(&format!(
-                        "{n} nodes in {:.3} s",
-                        start.elapsed().as_secs_f64()
-                    ));
-                }),
+            "perft" => self.perft(rest),
             "eval" => {
                 let v = Evaluator::new().evaluate(&self.pos);
                 say(&format!("{v} cp for the side to move"));
@@ -392,6 +390,18 @@ impl Session {
             .search(&self.pos, &limits, |r| say(&info_line(r)));
         self.interrupts.search_ended();
         say(&format!("bestmove {}", best_move(&self.pos, &verdict)));
+        Ok(())
+    }
+
+    fn perft(&mut self, text: &str) -> Result<(), String> {
+        let depth = text.trim().parse().map_err(|_| "perft needs a depth")?;
+        if !self.pos.is_countable() {
+            return Err("moves can only be counted on a board with borders all around".into());
+        }
+        let start = Instant::now();
+        let n = perft(&mut self.pos, depth);
+        let seconds = start.elapsed().as_secs_f64();
+        say(&format!("{n} nodes in {seconds:.3} s"));
         Ok(())
     }
 

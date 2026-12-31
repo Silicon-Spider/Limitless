@@ -40,8 +40,9 @@ pub struct MoveText {
 pub struct Game {
     /// `[Name "value"]` pairs in order of appearance.
     pub tags: Vec<(String, String)>,
-    /// Absent if the text has no piece list, which is legitimate when the
-    /// `Variant` tag names the starting position.
+    /// The starting position. If the text has no piece list, the pieces come from
+    /// the variant named by the `Variant` tag, and so does everything else that the
+    /// text does not mention. Absent if that variant is unknown.
     pub setup: Option<Setup>,
     pub moves: Vec<MoveText>,
 }
@@ -56,18 +57,11 @@ impl Game {
 
     /// Sets up the starting position and plays all moves, verifying them.
     pub fn position(&self) -> Result<Position, String> {
-        let setup = match &self.setup {
-            Some(s) => s.clone(),
-            None => {
-                let name = self
-                    .tag("Variant")
-                    .ok_or("neither pieces nor a Variant tag")?;
-                crate::variants::find(name)
-                    .ok_or_else(|| format!("unknown variant {name:?}"))?
-                    .setup()
-            }
-        };
-        let mut pos = Position::new(&setup)?;
+        let setup = self
+            .setup
+            .as_ref()
+            .ok_or_else(|| format!("unknown variant {:?}", self.tag("Variant").unwrap_or("")))?;
+        let mut pos = Position::new(setup)?;
         for (i, m) in self.moves.iter().enumerate() {
             let mv = pos
                 .find_move(*m)
@@ -367,7 +361,8 @@ fn parse_promotions(token: &str) -> Option<[Promotion; 2]> {
         }
         let (ranks, kinds) = side.split_once(';').unwrap_or((side, ""));
         for r in ranks.split(',') {
-            let rank = r.parse().ok()?;
+            let mut c = Cursor { text: r };
+            let rank = c.integer().filter(|_| c.text.is_empty())?;
             if !p.ranks.contains(&rank) {
                 p.ranks.push(rank);
             }
@@ -465,11 +460,14 @@ pub fn parse(text: &str) -> Result<Game, String> {
     let mut c = Cursor { text };
     let tags = parse_tags(&mut c)?;
 
-    let mut rules = Rules::default();
-    let mut turn = Color::White;
+    // The parts of the header are kept until it is clear what they add to.
+    let mut turn = None;
+    let mut counters = None;
+    let mut fullmove = None;
+    let mut promotion = None;
+    let mut wins = None;
+    let mut border = None;
     let mut en_passant = None;
-    let mut clock = 0;
-    let mut fullmove = 1;
     let mut pieces: Option<Vec<Placement>> = None;
 
     // Header parts and pieces.
@@ -483,9 +481,9 @@ pub fn parse(text: &str) -> Result<Game, String> {
         }
         let followed_by_arrow = rest.trim_start().starts_with(['>', 'x']);
         if let Some(t) = parse_turn(token) {
-            turn = t;
+            turn = Some(t);
         } else if let Some((done, limit)) = token.split_once('/') {
-            clock = done
+            let clock: u32 = done
                 .parse()
                 .map_err(|_| format!("bad move rule {token:?}"))?;
             let limit: u32 = limit
@@ -494,17 +492,18 @@ pub fn parse(text: &str) -> Result<Game, String> {
             if clock > limit {
                 return Err(format!("move rule counter exceeds its limit in {token:?}"));
             }
-            rules.move_rule = Some(limit);
+            counters = Some((clock, limit));
         } else if token.bytes().all(|b| b.is_ascii_digit()) {
-            fullmove = token
+            let number = token
                 .parse()
                 .map_err(|_| format!("bad move number {token:?}"))?;
+            fullmove = Some(number);
         } else if let Some(p) = parse_promotions(token) {
-            rules.promotion = p;
+            promotion = Some(p);
         } else if let Some(w) = parse_wins(token) {
-            rules.wins = w;
+            wins = Some(w);
         } else if let Some(b) = parse_border(token) {
-            rules.border = b;
+            border = Some(b);
         } else if token.starts_with("Squares:") || token.starts_with("Rays:") {
             // Annotations for display.
         } else if let (Some(p), false) = (parse_pieces(token), followed_by_arrow) {
@@ -550,16 +549,35 @@ pub fn parse(text: &str) -> Result<Game, String> {
         );
     }
 
-    let setup = pieces.map(|pieces| Setup {
-        rules,
-        turn,
-        pieces,
-        en_passant,
-        clock,
-        fullmove,
-    });
-    if setup.is_none() && !tags.iter().any(|(n, _)| n == "Variant") {
-        return Err("no pieces".into());
+    let mut setup = match pieces {
+        Some(pieces) => Some(Setup {
+            rules: Rules::default(),
+            turn: Color::White,
+            pieces,
+            en_passant: None,
+            clock: 0,
+            fullmove: 1,
+        }),
+        None => {
+            let (_, name) = tags
+                .iter()
+                .find(|(n, _)| n == "Variant")
+                .ok_or("neither pieces nor a Variant tag")?;
+            crate::variants::find(name).map(|v| v.setup())
+        }
+    };
+    if let Some(s) = &mut setup {
+        let rules = &mut s.rules;
+        turn.into_iter().for_each(|t| s.turn = t);
+        fullmove.into_iter().for_each(|n| s.fullmove = n);
+        promotion.into_iter().for_each(|p| rules.promotion = p);
+        wins.into_iter().for_each(|w| rules.wins = w);
+        border.into_iter().for_each(|b| rules.border = b);
+        if let Some((clock, limit)) = counters {
+            s.clock = clock;
+            rules.move_rule = Some(limit);
+        }
+        s.en_passant = en_passant.or(s.en_passant);
     }
     Ok(Game { tags, setup, moves })
 }
@@ -704,5 +722,39 @@ mod tests {
                 .iter()
                 .any(|p| p.piece == Piece::new(Kind::Rook, Color::White))
         );
+    }
+
+    /// What a text says about the rules counts, also when the pieces come from the
+    /// variant it names.
+    #[test]
+    fn a_header_overrides_the_variant() {
+        let game =
+            parse("[Variant \"Classical\"] b 3/60 7 (9|0) royalcapture 4,7>4,6|1,2>1,3").unwrap();
+        let s = game.setup.as_ref().unwrap();
+        let plain = crate::variants::find("Classical").unwrap().setup();
+        assert_eq!(s.pieces, plain.pieces);
+        assert_eq!((s.turn, s.clock, s.fullmove), (Color::Black, 3, 7));
+        assert_eq!(s.rules.move_rule, Some(60));
+        assert_eq!(s.rules.promotion[0].ranks, [9]);
+        assert_eq!(s.rules.wins, [Wins::ROYAL_CAPTURE; 2]);
+        assert_eq!(game.position().unwrap().turn(), Color::Black);
+        // What it does not mention stays as it is.
+        let game = parse("[Variant \"Classical\"] 1,2>1,3").unwrap();
+        assert_eq!(game.setup.unwrap(), plain);
+        assert!(parse("[Variant \"Nonsense\"]").unwrap().position().is_err());
+    }
+
+    #[test]
+    fn absurd_headers_are_refused() {
+        for text in [
+            "w (9223372036854775807|1) K0,0|P1,2|k5,5",
+            "w 4294967295/4294967295 K0,0|P1,2|k5,5",
+            "w 4294967295 K0,0|P1,2|k5,5",
+            // Captures en passant onto a piece and off the board.
+            "b 4,3 (8|1) k50,50|P4,4|n4,3|p3,4|K40,40",
+            "b 4,3 (8|1) 0,60,4,60 k50,50|P4,4|p3,4|K40,40",
+        ] {
+            assert!(Position::from_icn(text).is_err(), "{text}");
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! Behaviour of the search as seen from outside.
 
+use limitless::eval::Evaluator;
 use limitless::icn::write_move;
 use limitless::outcome::Reason;
 use limitless::position::Position;
@@ -265,5 +266,70 @@ fn mate_comes_before_insufficient_material() {
         let (best, v) = solve("w Q-6,-7|R-1,0|k0,0|r1,0", &depth(d));
         assert_eq!(best, "-6,-7>1,0", "depth {d}");
         assert_eq!(v.report.mate_in(), Some(1));
+    }
+}
+
+/// The same pieces mean something else under other rules, so one engine can look
+/// at one after the other without being told that it is another game.
+#[test]
+fn keys_tell_rules_apart() {
+    let key = |text: &str| Position::from_icn(text).unwrap().key();
+    let pieces = "K3,1|k3,9|P2,3|P3,3|P4,3|R3,4";
+    let texts = [
+        "w (8|1)",
+        "w (9|1)",
+        "w (8;q|1)",
+        "w",
+        "w (8|1) royalcapture",
+        "w (8|1) -20,_,_,_",
+        "w (8|1) -21,_,_,_",
+        "w (8|1) koth",
+    ];
+    let keys: std::collections::HashSet<u64> = texts
+        .iter()
+        .map(|t| key(&format!("{t} {pieces}")))
+        .collect();
+    assert_eq!(keys.len(), texts.len());
+
+    // Moved as a whole, a game keeps its keys. But not if the promotion rank stays
+    // behind, and not with the hill, which never moves.
+    let moved = "K3,3|k3,11|P2,5|P3,5|P4,5|R3,6";
+    assert_eq!(
+        key(&format!("w (8|1) {pieces}")),
+        key(&format!("w (10|3) {moved}"))
+    );
+    assert_ne!(
+        key(&format!("w (8|1) {pieces}")),
+        key(&format!("w (8|1) {moved}"))
+    );
+    assert_ne!(
+        key(&format!("w koth {pieces}")),
+        key(&format!("w koth {moved}"))
+    );
+
+    // The evaluation of pawns is remembered under such a key, too.
+    let mut used = Evaluator::new();
+    for text in [
+        "w (8|1) K3,1|k3,9|P2,3|P3,3|P4,3|R3,4",
+        "w (8|1) K3,2|k3,12|P2,6|P3,6|P4,6|R3,7",
+        "w (30|1) K3,2|k3,12|P2,6|P3,6|P4,6|R3,7",
+        "w K3,2|k3,12|P2,6|P3,6|P4,6|R3,7",
+    ] {
+        let pos = Position::from_icn(text).unwrap();
+        assert_eq!(
+            used.evaluate(&pos),
+            Evaluator::new().evaluate(&pos),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_huge_move_rule_is_as_good_as_none() {
+    let pieces = "K0,0|Q5,1|P3,2|P4,2|k9,9|r3,20|p8,7|p7,7";
+    let (_, none) = solve(&format!("w (8|1) {pieces}"), &depth(5));
+    for limit in [1u32 << 30, i32::MAX as u32, 1 << 31, u32::MAX] {
+        let (_, v) = solve(&format!("w 20/{limit} 11 (8|1) {pieces}"), &depth(5));
+        assert_eq!(v.report.score, none.report.score, "limit {limit}");
     }
 }

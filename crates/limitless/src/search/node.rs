@@ -144,8 +144,8 @@ impl Search<'_> {
             v -= v * (run * sp::perpetual()).min(90) / 100;
         }
         if let Some(limit) = pos.rules.move_rule {
-            let clock = pos.state().clock.min(limit) as i32;
-            v -= v * clock / (2 * limit.max(1) as i32);
+            let clock = pos.state().clock.min(limit) as i64;
+            v -= (v as i64 * clock / (2 * limit.max(1) as i64)) as i32;
         }
         (v + self.w.history.correction(pos)).clamp(-MATE_BOUND + 1, MATE_BOUND - 1)
     }
