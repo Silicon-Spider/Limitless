@@ -765,4 +765,172 @@ mod tests {
             close(rate, expected_pass, 0.03);
         }
     }
+
+    // -- independent reference values ---------------------------------------
+
+    fn vectors() -> crate::json::Json {
+        crate::json::Json::parse(include_str!("../data/stats_vectors.json")).unwrap()
+    }
+
+    fn number(j: &crate::json::Json, path: &str) -> f64 {
+        path.split('.')
+            .fold(j, |j, k| {
+                j.get(k)
+                    .unwrap_or_else(|| panic!("no {k} in {}", j.compact()))
+            })
+            .as_f64()
+            .unwrap()
+    }
+
+    fn penta(j: &crate::json::Json) -> Penta {
+        let v: Vec<u64> = j
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_u64().unwrap())
+            .collect();
+        Penta(v.try_into().unwrap())
+    }
+
+    fn test_of(j: &crate::json::Json) -> Sprt {
+        let model = Model::parse(j.get("model").unwrap().as_str().unwrap()).unwrap();
+        let rate = |k: &str| j.get(k).and_then(|v| v.as_f64()).unwrap_or(0.05);
+        Sprt::new(
+            model,
+            number(j, "elo0"),
+            number(j, "elo1"),
+            rate("alpha"),
+            rate("beta"),
+        )
+        .unwrap()
+    }
+
+    fn relative(a: f64, b: f64, tolerance: f64) {
+        assert!(
+            (a - b).abs() <= tolerance * b.abs().max(1e-3),
+            "{a} against {b}"
+        );
+    }
+
+    /// `data/stats_vectors.json` was computed by a separate program with
+    /// extended precision and a different algorithm for every quantity.
+    #[test]
+    fn exact_likelihood_ratios() {
+        let v = vectors();
+        let mut n = 0;
+        for c in v.get("sprt_llr").unwrap().as_arr().unwrap() {
+            if c.get("kind").unwrap().as_str() != Some("pentanomial") {
+                continue; // we only work with pairs
+            }
+            let llr = test_of(c).llr(&penta(c.get("counts").unwrap()));
+            relative(llr, number(c, "expected.exact"), 1e-6);
+            n += 1;
+        }
+        assert!(n >= 20, "{n}");
+    }
+
+    /// Results of real tests, as published by the Stockfish project.
+    #[test]
+    fn published_test_results() {
+        let v = vectors();
+        let checks = v.get("published_checks").unwrap().as_arr().unwrap();
+        for c in checks {
+            let counts = c.get("counts").unwrap();
+            if counts.as_arr().unwrap().len() != 5 {
+                continue;
+            }
+            let llr = test_of(c).llr(&penta(counts));
+            relative(llr, number(c, "exact_llr"), 1e-6);
+            let half_digit = 0.5 * 10f64.powi(-(number(c, "decimals") as i32));
+            close(llr, number(c, "printed_llr"), 1.2 * half_digit + 1e-9);
+        }
+        assert!(checks.len() >= 20);
+    }
+
+    #[test]
+    fn estimates_with_error_bars() {
+        let v = vectors();
+        for c in v.get("score_stats").unwrap().as_arr().unwrap() {
+            if c.get("kind").unwrap().as_str() != Some("pentanomial") {
+                continue;
+            }
+            let p = penta(c.get("counts").unwrap());
+            let e = |k: &str| number(c, &format!("expected.{k}"));
+            relative(p.mean_var().0, e("mean"), 1e-12);
+            relative(p.mean_var().1, e("var_unit"), 1e-12);
+            let (lo, mid, hi) = p.elo();
+            relative(mid, e("elo"), 1e-9);
+            relative(lo, e("elo_lo"), 1e-9);
+            relative(hi, e("elo_hi"), 1e-9);
+            relative(p.los(), e("los"), 1e-9);
+            // Our nElo regularises empty buckets; compare where there are none.
+            if p.0.iter().all(|&n| n > 0) {
+                let (lo, mid, hi) = p.nelo();
+                relative(mid, e("nelo"), 1e-9);
+                relative((hi - lo) / 2.0, e("nelo_err"), 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn a_test_stops_at_the_right_moment() {
+        let v = vectors();
+        for t in v.get("sprt_trajectories").unwrap().as_arr().unwrap() {
+            let sprt = test_of(t);
+            let mut p = Penta::default();
+            let mut stopped = None;
+            for (i, c) in t
+                .get("pair_results")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .bytes()
+                .enumerate()
+            {
+                p.add_pair((c - b'0') as usize);
+                match sprt.verdict(&p) {
+                    Verdict::Running => {}
+                    verdict => {
+                        stopped = Some((i as u64 + 1, verdict));
+                        break;
+                    }
+                }
+            }
+            let expected = t.get("expected").unwrap();
+            let decision = match expected.get("decision").and_then(|d| d.as_str()) {
+                Some("H1") => Some(Verdict::AcceptH1),
+                Some("H0") => Some(Verdict::AcceptH0),
+                _ => None,
+            };
+            assert_eq!(stopped.map(|s| s.1), decision);
+            if let Some((pairs, _)) = stopped {
+                assert_eq!(
+                    Some(pairs),
+                    expected.get("stop_after_pairs").unwrap().as_u64()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn planning_numbers() {
+        let v = vectors();
+        for c in v.get("sprt_planning").unwrap().as_arr().unwrap() {
+            if c.get("model").unwrap().as_str() != Some("normalized") {
+                continue; // the logistic model depends on an assumed variance
+            }
+            let sprt = test_of(c);
+            let truth = number(c, "true_elo");
+            relative(
+                sprt.pass_probability(truth, 0.0),
+                number(c, "expected.pass_probability"),
+                1e-9,
+            );
+            relative(
+                sprt.expected_games(truth, 0.0),
+                number(c, "expected.expected_games"),
+                1e-9,
+            );
+        }
+    }
 }

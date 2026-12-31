@@ -6,6 +6,7 @@ mod args;
 mod book;
 mod builder;
 mod clock;
+mod datagen;
 mod engine;
 mod game;
 mod json;
@@ -14,6 +15,7 @@ mod pool;
 mod run;
 mod stats;
 mod tally;
+mod texel;
 
 use args::Args;
 
@@ -25,6 +27,8 @@ lab: strength testing and tuning for Limitless
   lab merge <run>...                           Combine shards of one test
   lab export <run>... --out games.json         Games for infinitechess.org's validator
   lab book  --out <file>                       Make an opening book
+  lab datagen --games <n> [--nodes 1500]       Self-play games for tuning
+  lab texel <run>... [--apply <weights.rs>]    Fit evaluation weights to games
   lab stats <ll> <ld> <dd> <dw> <ww>           Statistics for pair counts
   lab plan  [--bounds 0,10]                    Cost of a test before running it
 
@@ -60,6 +64,8 @@ fn main() {
         "merge" => run::merge(Args::parse(words, &[])?),
         "export" => run::export(Args::parse(words, &[])?),
         "book" => book::make(Args::parse(words, &[])?),
+        "datagen" => datagen::generate(Args::parse(words, &[])?),
+        "texel" => texel::tune(Args::parse(words, &[])?),
         "stats" => statistics(Args::parse(words, &[])?),
         "plan" => plan(Args::parse(words, &[])?),
         other => Err(format!("unknown command {other:?}; see lab --help")),
