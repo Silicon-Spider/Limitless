@@ -221,3 +221,24 @@ fn consecutive_checks_are_counted() {
     assert_eq!(runs, [1, 1, 2, 2, 3, 3, 0]);
     assert_eq!(pos.check_run(limitless::piece::Color::White), 0);
 }
+
+/// The hardest of the elementary mates on a small board. The king starts in the
+/// wrong corner and has to be driven to one of the bishop's colour.
+#[test]
+fn bishop_and_knight_mate_in_the_right_corner() {
+    let mut pos = Position::from_icn("w 1,8,1,8 K3,6|B5,5|N4,4|k1,8").unwrap();
+    let (mut attacker, mut defender) = (engine(), engine());
+    for ply in 0..160 {
+        if pos.outcome().is_some() {
+            break;
+        }
+        let e = if ply % 2 == 0 {
+            &mut attacker
+        } else {
+            &mut defender
+        };
+        let mv = e.search(&pos, &nodes(8000), |_| {}).best.unwrap();
+        pos.play(mv);
+    }
+    assert_eq!(pos.outcome().map(|o| o.reason), Some(Reason::Checkmate));
+}

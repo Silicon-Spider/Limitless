@@ -1229,6 +1229,40 @@ const FAR: Coord = 40;
 const PULL_KING: i32 = 15;
 const PULL_LEAPER: i32 = 8;
 const PULL_SLIDER: i32 = 1;
+/// The same for the distance of the prey from a corner in which it can be mated,
+/// where that decides everything. Room must not count then: the king has to be
+/// let out of the wrong corner to be driven to the right one.
+const PULL_CORNER: i32 = 30;
+
+/// Bishops that all stand on one colour, helped only by leapers, can mate a king
+/// at the edge of the board in the corners of their colour only. Returns how far
+/// the king is from the nearest one, if that is the situation.
+fn distance_to_mating_corner(pos: &Position, hunter: Color, king: Square) -> Option<Coord> {
+    let border = &pos.rules.border;
+    if !border.is_near() {
+        return None;
+    }
+    let mut shades = [false; 2];
+    for &id in pos.list(hunter, Class::Slider) {
+        if pos.kind(id) != Kind::Bishop {
+            return None;
+        }
+        shades[pos.node(id).at.shade()] = true;
+    }
+    let shade = match shades {
+        [true, false] => 0,
+        [false, true] => 1,
+        _ => return None,
+    };
+    [border.left, border.right]
+        .into_iter()
+        .flat_map(|x| [border.bottom, border.top].map(|y| Square::new(x, y)))
+        .filter(|c| c.shade() == shade)
+        // Walking along the edge takes as many steps as the king has files (or
+        // ranks) to go, so both count.
+        .map(|c| (c.x - king.x).abs() + (c.y - king.y).abs())
+        .min()
+}
 
 impl Roam {
     /// Bonus for the side that hunts a lone king, from White's point of view.
@@ -1243,9 +1277,14 @@ impl Roam {
                 continue;
             }
             let k = pos.node(*king).at;
-            let room = self.room(pos, *king, prey);
-            let area = (SIDE * SIDE) as i32;
-            let mut bonus = area - room + CLOSING_IN * (CLOSE - room).max(0);
+            let mut bonus = match distance_to_mating_corner(pos, hunter, k) {
+                Some(distance) => PULL_CORNER * (FAR - distance).max(0) as i32,
+                None => {
+                    let room = self.room(pos, *king, prey);
+                    let area = (SIDE * SIDE) as i32;
+                    area - room + CLOSING_IN * (CLOSE - room).max(0)
+                }
+            };
             for id in pos.officers(hunter) {
                 let node = pos.node(id);
                 let kind = node.piece.kind();
