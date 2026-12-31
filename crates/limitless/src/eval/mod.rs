@@ -16,7 +16,7 @@
 pub mod weights;
 
 use crate::few::Few;
-use crate::geometry::{Coord, Square, along, line_key};
+use crate::geometry::{Coord, ORTHODOX_AXES, Square, along, line_key, square_on};
 use crate::graph::{Id, NONE};
 use crate::piece::{Color, KINDS, Kind, RIDER_AXES, leapers_by_offset};
 use crate::position::{Class, Position};
@@ -213,6 +213,139 @@ impl Evaluator {
     }
 }
 
+/// How a pawn relates to the other pawns.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct PawnFeatures {
+    /// Protected by a pawn.
+    chained: bool,
+    /// A pawn stands to its right on the same rank.
+    phalanx: bool,
+    /// No own pawn on a neighbouring file within a few ranks.
+    isolated: bool,
+    /// Another own pawn is close in front.
+    doubled: bool,
+    /// An enemy pawn stands on the way to promotion or guards it.
+    stopped: bool,
+}
+
+const NEIGHBOUR_REACH: Coord = 5;
+const DOUBLED_REACH: Coord = 4;
+
+impl PawnFeatures {
+    /// Compares with every other pawn. Works for pawns anywhere.
+    fn by_comparison(pos: &Position, us: Color, at: Square, distance: Coord) -> PawnFeatures {
+        let forward = us.forward();
+        let mut f = PawnFeatures {
+            chained: false,
+            phalanx: false,
+            isolated: true,
+            doubled: false,
+            stopped: false,
+        };
+        for &o in pos.list(us, Class::Pawn) {
+            let other = pos.node(o).at;
+            let (dx, dy) = (other.x - at.x, (other.y - at.y) * forward);
+            if dx.abs() == 1 {
+                f.chained |= dy == -1;
+                f.phalanx |= dx == 1 && dy == 0;
+                f.isolated &= dy.abs() > NEIGHBOUR_REACH;
+            } else if dx == 0 {
+                f.doubled |= 0 < dy && dy <= DOUBLED_REACH;
+            }
+        }
+        f.stopped = pos.list(us.other(), Class::Pawn).iter().any(|&e| {
+            let other = pos.node(e).at;
+            let dy = (other.y - at.y) * forward;
+            (other.x - at.x).abs() <= 1 && 0 < dy && dy <= distance
+        });
+        f
+    }
+}
+
+/// The pawns as one bit mask of ranks per file, which answers the same
+/// questions without comparing pairs. Only possible if all pawns fit into a
+/// window of 64 by 64 squares, which they do in practice.
+struct PawnMap {
+    left: Coord,
+    /// Rank from which advancement is counted, seen from the side in question.
+    base: Coord,
+    forward: Coord,
+    /// Own and enemy pawns, with an empty file on either side.
+    own: [u64; 66],
+    enemy: [u64; 66],
+}
+
+impl PawnMap {
+    fn new(pos: &Position, us: Color) -> Option<PawnMap> {
+        let (own, enemy) = (pos.list(us, Class::Pawn), pos.list(us.other(), Class::Pawn));
+        let (mut left, mut right) = (Coord::MAX, Coord::MIN);
+        let (mut bottom, mut top) = (Coord::MAX, Coord::MIN);
+        for &id in own.iter().chain(enemy) {
+            let at = pos.node(id).at;
+            left = left.min(at.x);
+            right = right.max(at.x);
+            bottom = bottom.min(at.y);
+            top = top.max(at.y);
+        }
+        if own.is_empty() || right - left >= 64 || top - bottom >= 64 {
+            return None;
+        }
+        let forward = us.forward();
+        let mut map = PawnMap {
+            left,
+            base: if forward > 0 { bottom } else { top },
+            forward,
+            own: [0; 66],
+            enemy: [0; 66],
+        };
+        for (list, own_side) in [(own, true), (enemy, false)] {
+            for &id in list {
+                let (file, rank) = map.locate(pos.node(id).at);
+                let files = if own_side {
+                    &mut map.own
+                } else {
+                    &mut map.enemy
+                };
+                files[file] |= 1 << rank;
+            }
+        }
+        Some(map)
+    }
+
+    #[inline(always)]
+    fn locate(&self, at: Square) -> (usize, u32) {
+        (
+            (at.x - self.left + 1) as usize & 127,
+            ((at.y - self.base) * self.forward) as u32 & 63,
+        )
+    }
+
+    #[inline(always)]
+    fn features(&self, at: Square, distance: Coord) -> PawnFeatures {
+        let (file, rank) = self.locate(at);
+        // Ranks from `low` to `high`, relative to the pawn, cut off at the edges
+        // of the window, beyond which there are no pawns.
+        let ranks = |low: Coord, high: Coord| -> u64 {
+            let low = (rank as Coord + low).max(0);
+            let high = (rank as Coord + high).min(63);
+            if low > high {
+                0
+            } else {
+                (!0u64 >> (63 - (high - low))) << low
+            }
+        };
+        let beside = self.own[file - 1] | self.own[file + 1];
+        let ahead = self.enemy[file - 1] | self.enemy[file] | self.enemy[file + 1];
+        PawnFeatures {
+            chained: beside & ranks(-1, -1) != 0,
+            phalanx: self.own[file + 1] & ranks(0, 0) != 0,
+            isolated: beside & ranks(-NEIGHBOUR_REACH, NEIGHBOUR_REACH) == 0,
+            doubled: self.own[file] & ranks(1, DOUBLED_REACH) != 0,
+            stopped: ahead & ranks(1, distance.min(64)) != 0,
+        }
+    }
+}
+
 /// Lets the generic pass hand over what is not a count.
 trait Finish {
     fn finish(&mut self, phase: i32, fixed: i32);
@@ -298,34 +431,21 @@ impl<T: Tracer> Pass<'_, T> {
     fn pawn_structure(&mut self, us: Color) -> Few<Passer, 6> {
         let mut passers = Few::default();
         let pos = self.pos;
-        let forward = us.forward();
         let can_promote =
             !pos.promotions(us).is_empty() && !pos.rules.promotion[us.index()].ranks.is_empty();
-        let own = pos.list(us, Class::Pawn);
-        let enemy = pos.list(us.other(), Class::Pawn);
-        for &id in own {
+        let map = PawnMap::new(pos, us);
+        for &id in pos.list(us, Class::Pawn) {
             self.add(us, offset::material + Kind::Pawn.index(), 1);
             let at = pos.node(id).at;
             let distance = self.promotion_distance(us, at.y);
-
-            let (mut chained, mut phalanx, mut neighbour, mut doubled) =
-                (false, false, false, false);
-            for &o in own {
-                let other = pos.node(o).at;
-                let (dx, dy) = (other.x - at.x, (other.y - at.y) * forward);
-                if dx.abs() == 1 {
-                    chained |= dy == -1;
-                    phalanx |= dx == 1 && dy == 0;
-                    neighbour |= dy.abs() <= 5;
-                } else if dx == 0 {
-                    doubled |= 0 < dy && dy <= 4;
-                }
-            }
-            self.add(us, offset::chained, chained as i32);
-            self.add(us, offset::phalanx, phalanx as i32);
-            self.add(us, offset::isolated, !neighbour as i32);
-            self.add(us, offset::doubled, doubled as i32);
-
+            let f = match &map {
+                Some(m) => m.features(at, distance.unwrap_or(0)),
+                None => PawnFeatures::by_comparison(pos, us, at, distance.unwrap_or(0)),
+            };
+            self.add(us, offset::chained, f.chained as i32);
+            self.add(us, offset::phalanx, f.phalanx as i32);
+            self.add(us, offset::isolated, f.isolated as i32);
+            self.add(us, offset::doubled, f.doubled as i32);
             let Some(distance) = distance else {
                 self.add(us, offset::spent, can_promote as i32);
                 continue;
@@ -335,12 +455,7 @@ impl<T: Tracer> Pass<'_, T> {
             }
             let step = (distance - 1).min(7) as usize;
             self.add(us, offset::pawn_distance + step, 1);
-            let stopped = enemy.iter().any(|&e| {
-                let other = pos.node(e).at;
-                let dy = (other.y - at.y) * forward;
-                (other.x - at.x).abs() <= 1 && 0 < dy && dy <= distance
-            });
-            if !stopped && !doubled {
+            if !f.stopped && !f.doubled {
                 self.add(us, offset::passed + step, 1);
                 let _ = passers.push(Passer { at, distance });
             }
@@ -370,7 +485,8 @@ impl<T: Tracer> Pass<'_, T> {
                 }
             }
             if let Some(k) = royal
-                && at.offset(0, us.forward()).chebyshev(k) <= 1
+                && (at.x - k.x).abs() <= 1
+                && (at.y + us.forward() - k.y).abs() <= 1
             {
                 self.units[us.other().index()] += attack_units(Kind::Pawn);
             }
@@ -527,18 +643,22 @@ impl<T: Tracer> Pass<'_, T> {
     fn leaps(&mut self, id: Id, kind: Kind, value: i32, us: Color, royal: Option<Square>) -> bool {
         let pos = self.pos;
         let at = pos.node(id).at;
+        let bounded = pos.is_bounded();
+        // Most leapers are too far from the king for any of their jumps to
+        // matter to it.
+        let king = royal.filter(|&k| at.chebyshev(k) <= crate::piece::MAX_LEAP + 1);
         let mut free = 0;
         let mut bears = false;
         for &(dx, dy) in kind.leaps() {
             let to = at.offset(dx as Coord, dy as Coord);
             let target = pos.graph.at(to);
             if target == NONE {
-                free += pos.rules.border.contains(to) as i32;
+                free += (!bounded || pos.rules.border.contains(to)) as i32;
             } else {
                 self.mark(target, us, value);
                 free += !pos.node(target).piece.is(us) as i32;
             }
-            if let Some(k) = royal {
+            if let Some(k) = king {
                 bears |= to.chebyshev(k) <= 1;
             }
         }
@@ -632,28 +752,27 @@ impl<T: Tracer> Pass<'_, T> {
     fn safe_checks(&self, us: Color, king: Id) -> i32 {
         let pos = self.pos;
         let them = us.other();
-        let k = pos.node(king).at;
+        let view = KingView::new(pos, king);
         let mut units = 0;
         for class in [Class::Slider, Class::Leaper] {
             for &id in pos.list(them, class) {
                 let node = pos.node(id);
                 let kind = node.piece.kind();
-                let safe = |s: Square| !pos.is_square_attacked(s, us, NONE);
-                let mut found = false;
-                for &(dx, dy) in kind.leaps() {
-                    let to = node.at.offset(dx as Coord, dy as Coord);
-                    if leapers_by_offset(k.x - to.x, k.y - to.y) >> kind.index() & 1 == 1
-                        && pos.rules.border.contains(to)
-                        && (pos.graph.at(to) == NONE || !pos.node(pos.graph.at(to)).piece.is(them))
-                        && safe(to)
-                    {
-                        found = true;
-                        break;
-                    }
-                }
                 let slides = kind.slides();
-                if !found && slides != 0 {
-                    found = pos.any_crossing(id, slides, king, safe);
+                let safe = |s: Square| !pos.is_square_attacked(s, us, NONE);
+                let mut found = slides != 0 && view.check_by_slide(pos, id, slides, safe);
+                if !found && !kind.leaps().is_empty() {
+                    let reach = 2 * crate::piece::MAX_LEAP;
+                    if node.at.chebyshev(view.at) <= reach {
+                        found = kind.leaps().iter().any(|&(dx, dy)| {
+                            let to = node.at.offset(dx as Coord, dy as Coord);
+                            leapers_by_offset(view.at.x - to.x, view.at.y - to.y) >> kind.index()
+                                & 1
+                                == 1
+                                && pos.may_land(to, them)
+                                && safe(to)
+                        });
+                    }
                 }
                 if found {
                     units += 1 + attack_units(kind) / 2;
@@ -661,6 +780,100 @@ impl<T: Tracer> Pass<'_, T> {
             }
         }
         units
+    }
+}
+
+/// A king with the lines through it, and from how far away it can be seen along
+/// each.
+struct KingView {
+    id: Id,
+    at: Square,
+    low: [Coord; ORTHODOX_AXES],
+    high: [Coord; ORTHODOX_AXES],
+}
+
+impl KingView {
+    fn new(pos: &Position, id: Id) -> KingView {
+        let mut v = KingView {
+            id,
+            at: pos.node(id).at,
+            low: [0; ORTHODOX_AXES],
+            high: [0; ORTHODOX_AXES],
+        };
+        for axis in 0..ORTHODOX_AXES {
+            (v.low[axis], v.high[axis]) = pos.free_range(id, axis);
+        }
+        v
+    }
+
+    /// Whether a slider can go to a square from which it would check the king
+    /// along a line, and which satisfies `accept`.
+    #[inline(always)]
+    fn check_by_slide(
+        &self,
+        pos: &Position,
+        id: Id,
+        slides: u8,
+        accept: impl Fn(Square) -> bool,
+    ) -> bool {
+        if slides & RIDER_AXES != 0 {
+            return pos.any_crossing(id, slides, self.id, accept);
+        }
+        let from = pos.node(id).at;
+        let (x, y) = (from.x, from.y);
+        let (kx, ky) = (self.at.x, self.at.y);
+        let (sum, difference) = (kx + ky, kx - ky);
+        let mut axes = slides;
+        while axes != 0 {
+            let axis = axes.trailing_zeros() as usize;
+            axes &= axes - 1;
+            let (lo, hi) = pos.free_range(id, axis);
+            // Where our line of travel meets the king's rank, file and
+            // diagonals, as a position along our line. Two diagonals may meet
+            // between squares.
+            let meets: [Option<Coord>; ORTHODOX_AXES] = match axis {
+                0 => [None, Some(kx), Some(difference + y), Some(sum - y)],
+                1 => [Some(ky), None, Some(x - difference), Some(sum - x)],
+                2 => {
+                    let twice = sum + x - y;
+                    [
+                        Some(ky + x - y),
+                        Some(kx),
+                        None,
+                        (twice & 1 == 0).then_some(twice >> 1),
+                    ]
+                }
+                _ => {
+                    let twice = difference + x + y;
+                    [
+                        Some(x + y - ky),
+                        Some(kx),
+                        (twice & 1 == 0).then_some(twice >> 1),
+                        None,
+                    ]
+                }
+            };
+            for (view, t) in meets.into_iter().enumerate() {
+                if slides >> view & 1 == 0 {
+                    continue;
+                }
+                let Some(t) = t else { continue };
+                if t <= lo || t >= hi {
+                    continue;
+                }
+                let s = square_on(axis, line_key(axis, from), t);
+                let v = along(view, s);
+                if self.low[view] < v
+                    && v < self.high[view]
+                    && s != from
+                    && pos.in_bounds(s)
+                    && accept(s)
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
@@ -764,4 +977,43 @@ impl Roam {
 /// Convenience for tests and tools.
 pub fn evaluate(pos: &Position) -> i32 {
     Evaluator::new().evaluate(pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fast pawn code must agree with the obvious one.
+    #[test]
+    fn pawn_masks_equal_pairwise_comparison() {
+        let mut compared = 0;
+        for line in include_str!("../../tests/data/site_moves.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+        {
+            let pos = Position::from_icn(line.split('\t').next().unwrap()).unwrap();
+            for us in Color::PLAYERS {
+                let Some(map) = PawnMap::new(&pos, us) else {
+                    continue;
+                };
+                for &id in pos.list(us, Class::Pawn) {
+                    let at = pos.node(id).at;
+                    for distance in [0, 1, 3, 9, 200] {
+                        assert_eq!(
+                            map.features(at, distance),
+                            PawnFeatures::by_comparison(&pos, us, at, distance),
+                            "{line} {at}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert!(compared > 3000, "{compared}");
+        // Pawns too far apart for the masks still work.
+        let pos = Position::from_icn("w (8|1) K0,0|k9,9|P0,2|P1,2|P500,3|p0,5").unwrap();
+        assert!(PawnMap::new(&pos, Color::White).is_none());
+        assert!(PawnFeatures::by_comparison(&pos, Color::White, Square::new(0, 2), 6).stopped);
+        evaluate(&pos);
+    }
 }

@@ -349,7 +349,7 @@ mod tests {
             for breadth in [Breadth::Narrow, Breadth::Wide] {
                 let mut expected = pos.legal_candidates(breadth);
                 // Table move and killers: from this list, from elsewhere, none.
-                let mut any = |rng: &mut Rng| match rng.below(3) {
+                let any = |rng: &mut Rng| match rng.below(3) {
                     0 => Move::NULL,
                     1 if !expected.is_empty() => *rng.pick(&expected),
                     _ if !foreign.is_empty() => *rng.pick(&foreign),

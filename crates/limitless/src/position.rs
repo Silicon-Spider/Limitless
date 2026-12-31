@@ -285,6 +285,8 @@ pub struct Position {
     promotions: [Vec<Kind>; 2],
     /// Hash of the rules, for caches that outlive a game.
     rules_key: u64,
+    /// The border is not just a formality.
+    bounded: bool,
     /// Centre of the initial position. Hashes and stored moves are relative to
     /// it, so that play does not depend on where on the plane the game is.
     origin: Square,
@@ -347,6 +349,7 @@ impl Position {
             lost_rights: Vec::new(),
             promotions: [0, 1].map(|c| sensible_promotions(&setup.rules.promotion[c].kinds)),
             rules_key: zobrist::text(&format!("{:?}", setup.rules)),
+            bounded: setup.rules.border != crate::rules::Border::NONE,
             origin,
         };
         for p in &setup.pieces {
@@ -434,6 +437,27 @@ impl Position {
     #[inline(always)]
     pub fn key(&self) -> u64 {
         self.state.key
+    }
+
+    /// Whether some side of the board has an edge.
+    #[inline(always)]
+    pub fn is_bounded(&self) -> bool {
+        self.bounded
+    }
+
+    /// Whether a square belongs to the board.
+    #[inline(always)]
+    pub fn in_bounds(&self, s: Square) -> bool {
+        !self.bounded || self.rules.border.contains(s)
+    }
+
+    /// Whether a piece of `side` could stand on a square: it belongs to the board
+    /// and is empty or holds something that can be captured.
+    #[inline(always)]
+    pub fn may_land(&self, s: Square, side: Color) -> bool {
+        let id = self.graph.at(s);
+        self.in_bounds(s)
+            && (id == NONE || !self.node(id).piece.is(side) && self.kind(id) != Kind::Void)
     }
 
     /// Hash of the rules this game is played by.
