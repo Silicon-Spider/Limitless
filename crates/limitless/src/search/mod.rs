@@ -197,11 +197,6 @@ impl Worker {
         for f in &mut self.frames {
             *f = Frame::default();
         }
-        // The moves of the game count, too. The root adds its own check, so take
-        // that one off.
-        let (us, them) = (pos.turn(), pos.turn().other());
-        self.frames[PAD - 2].check_run = pos.check_run(us).saturating_sub(1);
-        self.frames[PAD - 1].check_run = pos.check_run(them);
         self.nodes = 0;
         self.next_poll = 0;
         self.poll_interval = (1024 / (1 + pos.on_board().count() as u64 / 100)).max(16);

@@ -44,9 +44,6 @@ pub(super) struct Frame {
     /// The path so far equals the best line of the previous iteration.
     pub on_main_line: bool,
     was_null: bool,
-    /// How many times in a row the side to move here has been in check when it
-    /// was to move, this node included.
-    pub check_run: u16,
 }
 
 impl Default for Frame {
@@ -63,7 +60,6 @@ impl Default for Frame {
             cutoffs: 0,
             on_main_line: false,
             was_null: false,
-            check_run: 0,
         }
     }
 }
@@ -115,13 +111,6 @@ impl Search<'_> {
         self.w.stopped
     }
 
-    /// Keeps track of how long the side to move has been chased.
-    #[inline(always)]
-    fn count_check(&mut self, in_check: bool, ply: usize) {
-        let before = self.w.frames[ply + PAD - 2].check_run;
-        self.frame(ply).check_run = if in_check { before + 1 } else { 0 };
-    }
-
     fn draw_score(&self) -> i32 {
         // A tiny variation keeps the search from regarding all drawing lines as
         // the same, which would blind it to ways out of a repetition.
@@ -137,17 +126,10 @@ impl Search<'_> {
     }
 
     /// Static evaluation as the search uses it: corrected by experience, and
-    /// fading as the game drifts towards a draw by the move rule or by perpetual
-    /// check.
-    fn adjusted_eval(&self, raw: i32, ply: usize) -> i32 {
+    /// fading as the game drifts towards a draw by the move rule.
+    fn adjusted_eval(&self, raw: i32) -> i32 {
         let pos = &self.w.pos;
         let mut v = raw;
-        // On an open board a queen can give check for ever without repeating the
-        // position, so nothing but the length of the chase tells that it is one.
-        let run = self.w.frames[ply + PAD - 1].check_run as i32;
-        if v < 0 && run >= 3 {
-            v -= v * (run * sp::perpetual()).min(90) / 100;
-        }
         if let Some(limit) = pos.rules.move_rule {
             let clock = pos.state().clock.min(limit) as i64;
             v -= (v as i64 * clock / (2 * limit.max(1) as i64)) as i32;
@@ -236,7 +218,7 @@ impl Search<'_> {
             }
             if ply >= MAX_PLY {
                 let raw = self.raw_eval();
-                return self.adjusted_eval(raw, ply);
+                return self.adjusted_eval(raw);
             }
             // Even mate on the next move cannot improve on a shorter mate that
             // has already been found.
@@ -251,7 +233,6 @@ impl Search<'_> {
         let info = self.w.pos.check_info();
         let in_check = info.in_check();
         let forced = in_check && self.w.pos.rules.must_avoid_check(us);
-        self.count_check(in_check, ply);
         let excluded = self.frame(ply).excluded;
         let testing = !excluded.is_null();
         self.frame(ply + 1).killers = [Move::NULL; 2];
@@ -270,7 +251,6 @@ impl Search<'_> {
         } else {
             self.table_move(hit)
         };
-        let known_pv = PV || hit.is_some_and(|h| h.pv);
         if let Some(h) = hit
             && !PV
             && h.depth >= depth
@@ -284,13 +264,8 @@ impl Search<'_> {
                     .unwrap_or(u32::MAX)
                     .saturating_sub(12)
         {
-            if table_score >= beta {
-                if !table_move.is_null() && !self.w.pos.is_tactical(table_move) {
-                    self.reward_quiet(table_move, ply, history::bonus(depth) / 2);
-                }
-                if sp::table_malus() > 0 && ply > 0 {
-                    self.blame_last_move(ply, depth);
-                }
+            if table_score >= beta && !table_move.is_null() && !self.w.pos.is_tactical(table_move) {
+                self.reward_quiet(table_move, ply, history::bonus(depth) / 2);
             }
             return table_score;
         }
@@ -314,13 +289,12 @@ impl Search<'_> {
                             eval: raw,
                             depth: 0,
                             bound: Bound::None,
-                            pv: known_pv,
                         },
                     );
                     raw
                 }
             };
-            eval = self.adjusted_eval(raw, ply);
+            eval = self.adjusted_eval(raw);
             estimate = eval;
             // A search result is better than a guess, if it points the right way.
             if let Some(h) = hit
@@ -506,7 +480,6 @@ impl Search<'_> {
             reduction -= PV as i32 * sp::lmr_pv();
             reduction -= gives_check as i32 * sp::lmr_check();
             reduction -= killer as i32 * sp::lmr_killer();
-            reduction -= (known_pv && !PV) as i32 * sp::lmr_was_pv();
             reduction -= learned.clamp(-40_000, 40_000) * 1024 / sp::lmr_history();
             if self.frame(ply + 1).cutoffs > 2 {
                 reduction += sp::lmr_cutoffs();
@@ -547,21 +520,6 @@ impl Search<'_> {
                         continue;
                     }
                 } else {
-                    if sp::capture_futility() > 0
-                        && !gives_check
-                        && !in_check
-                        && mv.is_capture()
-                        && mv.promo.is_none()
-                        && effective <= 6
-                        && !decisive(alpha)
-                        && eval
-                            + sp::capture_futility()
-                            + sp::capture_futility_slope() * effective
-                            + nominal(self.w.pos.kind(mv.other))
-                            <= alpha
-                    {
-                        continue;
-                    }
                     if depth <= 7 && !self.w.pos.see_at_least(mv, -sp::see_capture() * depth) {
                         continue;
                     }
@@ -630,12 +588,10 @@ impl Search<'_> {
                 let reduced = (new_depth - r).clamp(1, new_depth.max(1));
                 score = -self.search::<false, false>(-alpha - 1, -alpha, reduced, ply + 1, true);
                 if score > alpha && reduced < new_depth {
-                    let margin = sp::deeper_margin();
-                    let deeper = margin > 0 && !ROOT && score > alpha + margin;
                     score = -self.search::<false, false>(
                         -alpha - 1,
                         -alpha,
-                        new_depth + deeper as i32,
+                        new_depth,
                         ply + 1,
                         !cut_node,
                     );
@@ -726,9 +682,6 @@ impl Search<'_> {
         }
 
         if best >= beta {
-            if !decisive(best) && !decisive(beta) {
-                best -= (best - beta) * sp::soften() / 100;
-            }
             self.learn(best_move, depth + (best > beta + 90) as i32, ply);
         } else if PV && !best_move.is_null() && !self.w.pos.is_tactical(best_move) {
             self.reward_quiet(best_move, ply, history::bonus(depth) / 2);
@@ -756,7 +709,6 @@ impl Search<'_> {
                     eval: raw,
                     depth: depth.clamp(0, 255),
                     bound,
-                    pv: known_pv,
                 },
             );
             // Learn how far off the static evaluation was, unless tactics or
@@ -831,7 +783,6 @@ impl Search<'_> {
                         eval: raw,
                         depth: depth - 3,
                         bound: Bound::Lower,
-                        pv: false,
                     },
                 );
                 result = Some(score);
@@ -850,23 +801,6 @@ impl Search<'_> {
         let piece = w.pos.node(mv.id).piece;
         w.history
             .update_quiet(&w.pos, piece, mv.to, &contexts, bonus);
-    }
-
-    /// Lowers the standing of the move that led here, if it was a quiet one: the
-    /// table already knows how to refute it.
-    fn blame_last_move(&mut self, ply: usize, depth: i32) {
-        let Some(mv) = self.w.pos.last_move() else {
-            return;
-        };
-        if mv.is_null() || mv.is_capture() || mv.promo.is_some() {
-            return;
-        }
-        let contexts = self.contexts(ply - 1);
-        let w = &mut *self.w;
-        let piece = w.pos.node(mv.id).piece;
-        let amount = history::malus(depth) * sp::table_malus() / 100;
-        w.history
-            .update_quiet(&w.pos, piece, mv.to, &contexts, -amount);
     }
 
     /// Remembers which move caused a cutoff and which ones did not.
@@ -918,10 +852,9 @@ impl Search<'_> {
         let info = self.w.pos.check_info();
         let in_check = info.in_check();
         let forced = in_check && self.w.pos.rules.must_avoid_check(us);
-        self.count_check(in_check, ply);
         if ply >= MAX_PLY {
             let raw = self.raw_eval();
-            return self.adjusted_eval(raw, ply);
+            return self.adjusted_eval(raw);
         }
 
         let key = self.w.pos.key();
@@ -942,7 +875,7 @@ impl Search<'_> {
                 Some(h) if h.eval != NO_EVAL => h.eval,
                 _ => self.raw_eval(),
             };
-            let eval = self.adjusted_eval(raw, ply);
+            let eval = self.adjusted_eval(raw);
             best = eval;
             if let Some(h) = hit
                 && h.bound != Bound::None
@@ -961,7 +894,6 @@ impl Search<'_> {
                             eval: raw,
                             depth: 0,
                             bound: Bound::None,
-                            pv: false,
                         },
                     );
                 }
@@ -1078,7 +1010,7 @@ impl Search<'_> {
             // In check where it does not matter, and nothing to capture.
             raw = NO_EVAL;
             let v = self.raw_eval();
-            best = self.adjusted_eval(v, ply);
+            best = self.adjusted_eval(v);
         }
         self.ctx.table.store(
             key,
@@ -1096,7 +1028,6 @@ impl Search<'_> {
                 } else {
                     Bound::Upper
                 },
-                pv: false,
             },
         );
         best

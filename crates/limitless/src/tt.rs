@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! word 0:  key check (32) | score (16) | static evaluation (16)
-//! word 1:  generation (5) | pv (1) | bound (2) | depth (8) | move (48)
+//! word 1:  generation (5) | free (1) | bound (2) | depth (8) | move (48)
 //! ```
 //!
 //! Moves are stored as piece id and destination (see [`crate::position`]),
@@ -61,8 +61,6 @@ pub struct Hit {
     pub eval: i32,
     pub depth: i32,
     pub bound: Bound,
-    /// The position was once searched with an open window.
-    pub pv: bool,
 }
 
 #[derive(Default)]
@@ -161,7 +159,6 @@ impl Table {
                     eval: a as i16 as i32,
                     depth: (b >> 48) as u8 as i32,
                     bound: Bound::from_bits(b >> 56),
-                    pv: b >> 58 & 1 == 1,
                 });
             }
         }
@@ -204,7 +201,6 @@ impl Table {
         let b = mv
             | (hit.depth as u64) << 48
             | (hit.bound as u64) << 56
-            | (hit.pv as u64) << 58
             | (self.generation as u64) << 59;
         let a = (key & 0xffff_ffff) << 32
             | (hit.score as i16 as u16 as u64) << 16
@@ -240,7 +236,6 @@ mod tests {
             eval: rng.below(64000) as i32 - 32000,
             depth: rng.below(120) as i32,
             bound: [Bound::Upper, Bound::Lower, Bound::Exact][rng.below(3) as usize],
-            pv: rng.below(2) == 1,
         }
     }
 
@@ -266,7 +261,6 @@ mod tests {
                 eval: -7,
                 depth: 0,
                 bound: Bound::None,
-                pv: false,
             };
             table.store(i, hit);
             assert_eq!(table.probe(i), Some(hit), "generation {}", table.generation);

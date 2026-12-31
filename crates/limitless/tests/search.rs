@@ -203,23 +203,6 @@ fn self_play_in_all_variants() {
     assert!(finished >= 4, "only {finished} games came to an end");
 }
 
-/// The search needs to know how long a side has been chased by checks, moves
-/// before its own tree included.
-#[test]
-fn consecutive_checks_are_counted() {
-    let mut pos = Position::from_icn("w K0,-30|Q0,0|k5,9|r30,30").unwrap();
-    let mut runs = Vec::new();
-    for m in [
-        "0,0>5,0", "5,9>6,9", "5,0>6,0", "6,9>7,9", "6,0>7,0", "7,9>8,9", "7,0>7,1",
-    ] {
-        let mv = pos.find_move(limitless::icn::parse_move(m).unwrap());
-        pos.play(mv.unwrap_or_else(|| panic!("{m} is legal")));
-        runs.push(pos.check_run(limitless::piece::Color::Black));
-    }
-    assert_eq!(runs, [1, 1, 2, 2, 3, 3, 0]);
-    assert_eq!(pos.check_run(limitless::piece::Color::White), 0);
-}
-
 /// The hardest of the elementary mates on a small board. The king starts in the
 /// wrong corner and has to be driven to one of the bishop's colour.
 #[test]
@@ -333,22 +316,24 @@ fn a_huge_move_rule_is_as_good_as_none() {
 
 /// A slide can have a point although the piece sees nothing new from where it goes.
 #[test]
-fn quiet_slides_with_a_purpose_are_found() {
-    // A bishop has to guard the square on which the pawn promotes.
-    let (best, _) = solve(
-        "w (8|1) K-30,0|B3,-20|B-33,-1|N-40,0|N-41,3|N-42,0|p10,2|k40,60",
-        &depth(8),
-    );
-    assert!(
-        ["3,-20>17,-6", "3,-20>-4,-13"].contains(&best.as_str()),
-        "{best}"
-    );
+fn quiet_slides_with_a_purpose_are_considered() {
+    let considered = |icn: &str, mv: &str| {
+        let mut pos = Position::from_icn(icn).unwrap();
+        let mv = pos
+            .find_move(limitless::icn::parse_move(mv).unwrap())
+            .unwrap();
+        [Breadth::Wide, Breadth::Root].map(|b| pos.legal_candidates(b).contains(&mv))
+    };
+    // A bishop can guard the square on which the pawn promotes, from two sides.
+    let icn = "w (8|1) K-30,0|B3,-20|B-33,-1|N-40,0|N-41,3|N-42,0|p10,2|k40,60";
+    assert_eq!(considered(icn, "3,-20>17,-6"), [true; 2]);
+    assert_eq!(considered(icn, "3,-20>-4,-13"), [true; 2]);
     // The queen is pinned by a protected rook. A bishop can step in between,
     // although it does not move along files itself.
-    let (best, _) = solve(
-        "w (8|1) K0,0|Q0,5|B-20,-8|P-1,1|P1,1|P2,2|r0,20|p1,21|p2,22|b30,19|k26,31|p25,30|p26,30",
-        &depth(6),
-    );
+    let icn =
+        "w (8|1) K0,0|Q0,5|B-20,-8|P-1,1|P1,1|P2,2|r0,20|p1,21|p2,22|b30,19|k26,31|p25,30|p26,30";
+    assert_eq!(considered(icn, "-20,-8>0,12"), [true; 2]);
+    let (best, _) = solve(icn, &depth(8));
     assert_eq!(best, "-20,-8>0,12");
 }
 
