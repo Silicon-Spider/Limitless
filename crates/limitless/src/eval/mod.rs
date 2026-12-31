@@ -1216,6 +1216,16 @@ struct Roam {
 
 const WINDOW: i64 = 6;
 const SIDE: usize = 2 * WINDOW as usize + 1;
+/// Below this many squares each one taken away counts [`CLOSING_IN`] times more.
+const CLOSE: i32 = 40;
+const CLOSING_IN: i32 = 6;
+/// Every square of distance between the king and its hunters costs this much.
+/// The king has to walk the whole way himself and is needed for almost every
+/// mate; sliders help from afar. Found with `lab mates`: with less, armies
+/// enjoy the space they control and never get around to the mate.
+const PULL_KING: i32 = 15;
+const PULL_LEAPER: i32 = 8;
+const PULL_SLIDER: i32 = 1;
 
 impl Roam {
     /// Bonus for the side that hunts a lone king, from White's point of view.
@@ -1231,15 +1241,19 @@ impl Roam {
             }
             let k = pos.node(*king).at;
             let room = self.room(pos, *king, prey);
-            // Squares taken away count more the fewer are left.
             let area = (SIDE * SIDE) as i32;
-            let mut bonus = 2 * (area - room) + if room < 40 { 6 * (40 - room) } else { 0 };
-            // Short-range pieces and the king have to come close to help.
+            let mut bonus = area - room + CLOSING_IN * (CLOSE - room).max(0);
             for id in pos.officers(hunter) {
                 let node = pos.node(id);
-                let short = node.piece.kind().slides() == 0;
-                let d = node.at.chebyshev(k).min(40) as i32;
-                bonus -= if short { 5 * d } else { d };
+                let kind = node.piece.kind();
+                let pull = if kind.is_royal() {
+                    PULL_KING
+                } else if kind.slides() == 0 {
+                    PULL_LEAPER
+                } else {
+                    PULL_SLIDER
+                };
+                bonus -= pull * node.at.chebyshev(k).min(40) as i32;
             }
             return if hunter == Color::White {
                 bonus
