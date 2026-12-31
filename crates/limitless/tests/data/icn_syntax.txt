@@ -1,0 +1,51 @@
+# Texts that infinitechess.org accepts or rejects as ICN. \n stands for a newline.
+valid	K0,0
+valid	w
+valid	7
+valid	b K0,0|k5,5
+valid	w 0/100 1 (8|1) checkmate K1,1|k5,5
+valid	w 0/100 1 (8,17,26;q,n|1,10,19) K1,1|k5,5
+valid	(8|) K1,1|k5,5
+valid	(|1;q) K1,1|k5,5
+valid	_,_,-5,_ K1,1|k5,5
+valid	(koth) K1,1|k5,5
+valid	(checkmate|checkmate,allpiecescaptured) K1,1|k5,5
+valid	w 4,6 K1,1|k5,5|p4,5
+valid	1P1,2+|2P1,7+|0p5,5|0ob6,6
+valid	K123456789012345678901234567890,-987654321098765432109876543210|k0,0
+valid	w\n0/100\n1\n(8|1)\nK1,1|k5,5\n1,1>1,2|5,5>5,6
+valid	K1,1|k5,5 1. 1,1>1,2 | 5,5>5,6 2. 1,2>1,1
+valid	K1,1|k5,5\n\n1. K1,1 > 1,2 | k5,5 > 5,6\n2. K1,2 > 1,1
+valid	K1,1|k5,5 1,1>1,2{[%clk 0:09:56.7] [%eval +0.35] hello  world}|5,5>5,6{[%clk 1:00:00.0]}
+valid	(8|1) P1,7|r2,8|k5,5 P1,7 x 2,8 =Q + !! {Promotion!!!}
+valid	Squares:1,2|3,4 Rays:1,2>1,0|3,4>-1,-1 K1,1|k5,5
+valid	[Foo "bar"] K1,1|k5,5
+valid	K1,1|k5,5   \n
+valid	K1,1|Q1,1
+invalid	
+invalid	w (8|1) 0/100 1 K0,0|k5,5
+invalid	w 1 checkmate 1,8,1,8 K1,1|k5,5
+invalid	w 1 {"slideLimit": 100} K1,1|k5,5
+invalid	(8) K1,1|k5,5
+invalid	threecheck K1,1|k5,5
+invalid	x K1,1
+invalid	ZZ1,1
+invalid	Am1,1
+invalid	OB1,1
+invalid	K01,1
+invalid	K-0,1
+invalid	K+1,1
+invalid	K1,1|
+invalid	K1,1 | k5,5
+invalid	K1,1|k5,5\n\n1. K1,1 > 1,2 | k5,5 > 5,6\n\n2. K1,2 > 1,1
+invalid	b K1,1|k5,5 1. ... k5,5>5,6
+invalid	K1,1|k5,5 1,1>1,2 5,5>5,6
+invalid	K1,1|k5,5 1,1>1,2{[%clk 0:09:56]}
+invalid	K1,1|k5,5 1,1>1,2{}
+invalid	(8|1) P1,7|k5,5 1,7>1,8Q
+invalid	Rays:1,2>1,0 Squares:1,2 K1,1|k5,5
+invalid	[White ""] K1,1|k5,5
+invalid	[White "a"][Black "b"] K1,1|k5,5
+invalid	0/0 K1,1|k5,5
+invalid	0/100 0 K1,1|k5,5
+invalid	5/4 K1,1|k5,5

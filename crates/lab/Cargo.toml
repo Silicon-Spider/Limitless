@@ -1,0 +1,18 @@
+[package]
+name = "limitless-lab"
+description = "Strength testing and tuning tools for Limitless: SPRT, SPSA, Texel tuning"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "lab"
+path = "src/main.rs"
+
+[dependencies]
+limitless = { path = "../limitless" }
+
+[lints]
+workspace = true

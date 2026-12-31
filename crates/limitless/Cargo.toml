@@ -1,0 +1,24 @@
+[package]
+name = "limitless"
+description = "A chess engine for infinite chess: an unbounded board, fairy pieces and variants"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "limitless"
+path = "src/lib.rs"
+
+[[bin]]
+name = "limitless"
+path = "src/main.rs"
+
+[features]
+# Turns every engine parameter into an engine option that can be changed at run
+# time. Needed for SPSA; off by default because constants optimise better.
+tune = []
+
+[lints]
+workspace = true

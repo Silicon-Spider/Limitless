@@ -1,0 +1,13 @@
+[package]
+name = "limitless-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+limitless = { path = "../limitless" }
+
+[lints]
+workspace = true
