@@ -121,7 +121,7 @@ impl Table {
     #[inline(always)]
     fn cluster(&self, key: u64) -> &Cluster {
         // The index comes from the high bits, the check from the low ones.
-        let i = (key as u128 * self.clusters.len() as u128 >> 64) as usize;
+        let i = ((key as u128 * self.clusters.len() as u128) >> 64) as usize;
         &self.clusters[i]
     }
 

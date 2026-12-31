@@ -157,8 +157,7 @@ fn everything_the_site_accepts_can_be_read() {
         let text = text.replace("\\n", "\n");
         // Two things are accepted there but not here: texts without any pieces,
         // and coordinates beyond the engine's range.
-        let supported =
-            text.contains(|c: char| c == ',') && !text.contains("123456789012345678901234567890");
+        let supported = text.contains(',') && !text.contains("123456789012345678901234567890");
         if verdict == "valid" && supported {
             let game = icn::parse(&text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
             // What we write must be understood again and mean the same.

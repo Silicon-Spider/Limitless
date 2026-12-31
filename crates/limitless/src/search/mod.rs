@@ -121,6 +121,9 @@ struct Worker {
     nodes: u64,
     /// Node count at which to look at the clock again.
     next_poll: u64,
+    /// Nodes between two looks at the clock. A node takes longer the more pieces
+    /// there are.
+    poll_interval: u64,
     published: u64,
     stopped: bool,
     /// Null moves are off above this ply, during verification searches.
@@ -149,6 +152,7 @@ impl Worker {
             seldepth: 0,
             nodes: 0,
             next_poll: 0,
+            poll_interval: 1024,
             published: 0,
             stopped: false,
             null_allowed_from: 0,
@@ -195,6 +199,7 @@ impl Worker {
         self.frames[PAD - 1].check_run = pos.check_run(them);
         self.nodes = 0;
         self.next_poll = 0;
+        self.poll_interval = (1024 / (1 + pos.on_board().count() as u64 / 100)).max(16);
         self.published = 0;
         self.stopped = false;
         self.null_allowed_from = 0;
@@ -332,13 +337,15 @@ impl Worker {
             };
             best = self.finished.pv[0];
             let score = self.finished.score;
+            // A short mate will not get any shorter by thinking about it, and a
+            // forced move no better.
+            if ctx.budget.hard.is_some()
+                && (mate_in(score).is_some_and(|m| m.abs() * 2 < depth / 2)
+                    || self.root_moves.len() == 1 && depth >= 6)
+            {
+                break;
+            }
             if ctx.budget.planned.is_some() {
-                // A short mate will not get any shorter by thinking about it.
-                if mate_in(score).is_some_and(|m| m.abs() * 2 < depth / 2)
-                    || self.root_moves.len() == 1 && depth >= 6
-                {
-                    break;
-                }
                 let reference = ctx.expected.unwrap_or(score);
                 let progress = Progress {
                     stability,
@@ -393,7 +400,6 @@ struct Shared<'a> {
 impl Shared<'_> {
     /// Looks at clock and flags; returns the node count for the next look.
     fn poll(&self, w: &mut Worker) -> u64 {
-        const INTERVAL: u64 = 1024;
         let total = self.nodes.fetch_add(w.nodes - w.published, Relaxed) + w.nodes - w.published;
         w.published = w.nodes;
         if self.node_limit.is_some_and(|n| total >= n) || w.id == 0 && self.budget.is_exhausted() {
@@ -402,8 +408,8 @@ impl Shared<'_> {
         w.stopped = self.over.load(Relaxed) || self.interrupt.load(Relaxed);
         let left = self
             .node_limit
-            .map_or(INTERVAL, |n| n.saturating_sub(total).max(1));
-        w.nodes + left.min(INTERVAL)
+            .map_or(w.poll_interval, |n| n.saturating_sub(total).max(1));
+        w.nodes + left.min(w.poll_interval)
     }
 }
 

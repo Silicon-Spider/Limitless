@@ -42,7 +42,7 @@ impl<T, const N: usize> std::ops::Deref for Few<T, N> {
 impl<T, const N: usize> std::ops::DerefMut for Few<T, N> {
     #[inline(always)]
     fn deref_mut(&mut self) -> &mut [T] {
-        &mut self.items[..self.len as usize]
+        &mut self.items[..self.len]
     }
 }
 

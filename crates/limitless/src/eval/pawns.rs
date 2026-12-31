@@ -103,7 +103,7 @@ impl PawnFeatures {
                 chained |= dy == -1;
                 phalanx |= dx == 1 && dy == 0;
                 near |= dy.abs() <= NEIGHBOUR_REACH;
-                helpers += (-NEIGHBOUR_REACH <= dy && dy <= 0) as u32;
+                helpers += (-NEIGHBOUR_REACH..=0).contains(&dy) as u32;
             } else if dx == 0 {
                 doubled |= 0 < dy && dy <= DOUBLED_REACH;
             }

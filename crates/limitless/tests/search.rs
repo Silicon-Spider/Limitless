@@ -64,7 +64,7 @@ fn material_draws_are_recognised_before_they_happen() {
     assert!(v.report.score > 200, "{}", v.report.score);
     // Here every capture leads to a dead draw and White has nothing better.
     let (_, v) = solve("w 0/100 1 K0,0|Q3,3|q3,9|k30,31", &depth(6));
-    assert_eq!(v.report.score.abs() <= 60, true, "{}", v.report.score);
+    assert!(v.report.score.abs() <= 60, "{}", v.report.score);
 }
 
 #[test]
@@ -241,4 +241,19 @@ fn bishop_and_knight_mate_in_the_right_corner() {
         pos.play(mv);
     }
     assert_eq!(pos.outcome().map(|o| o.reason), Some(Reason::Checkmate));
+}
+
+/// Whoever has a time per move should not use it up when there is nothing to
+/// think about.
+#[test]
+fn a_forced_move_is_played_at_once() {
+    let limits = Limits {
+        move_time: Some(std::time::Duration::from_secs(20)),
+        ..Limits::default()
+    };
+    let begin = std::time::Instant::now();
+    // The king can only take the rook.
+    let (best, _) = solve("w 1,8,1,8 K1,1|r1,2|q8,7|k8,8|q2,8", &limits);
+    assert_eq!(best, "1,1>1,2");
+    assert!(begin.elapsed().as_secs() < 10);
 }

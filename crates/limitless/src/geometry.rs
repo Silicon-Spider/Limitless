@@ -246,7 +246,7 @@ pub fn is_prime(n: Coord) -> bool {
     if n < 2 {
         return false;
     }
-    if (n as usize) < SMALL_PRIME_LIMIT {
+    if n < SMALL_PRIME_LIMIT as Coord {
         return SMALL_PRIMES[n as usize / 64] >> (n as usize % 64) & 1 == 1;
     }
     is_large_prime(n as u64)
