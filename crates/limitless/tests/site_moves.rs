@@ -182,3 +182,75 @@ fn check_prediction_is_exact() {
         "only {checks} checks among the test positions"
     );
 }
+
+/// Hand-picked positions that catch typical misunderstandings of the rules.
+#[test]
+fn worked_examples() {
+    let mut failures = Vec::new();
+    let (mut title, mut icn) = ("", "");
+    let mut pos: Option<Position> = None;
+    let mut positions = 0;
+    let legal_from = |pos: &mut Position, from: Square, to: Square, promo: Option<Kind>| {
+        let m = limitless::icn::MoveText { from, to, promo };
+        pos.find_move(m).is_some()
+    };
+    for line in include_str!("data/site_examples.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+    {
+        let (kind, value) = line.split_once('\t').unwrap();
+        match kind {
+            "position" => {
+                title = value;
+                positions += 1;
+            }
+            "icn" => {
+                icn = value;
+                pos = Position::from_icn(value)
+                    .map_err(|e| failures.push(format!("{title}: {icn}: {e}")))
+                    .ok();
+            }
+            _ => {
+                let Some(pos) = &mut pos else { continue };
+                match kind {
+                    "legal" | "illegal" => {
+                        let m = limitless::icn::parse_move(value).unwrap();
+                        if legal_from(pos, m.from, m.to, m.promo) != (kind == "legal") {
+                            failures.push(format!("{title}: {icn}\n   {value} should be {kind}"));
+                        }
+                    }
+                    "complete" => {
+                        let mut words = value.split(' ');
+                        let square = |t: &str| {
+                            let (x, y) = t.split('=').next().unwrap().split_once(',').unwrap();
+                            Square::new(x.parse().unwrap(), y.parse().unwrap())
+                        };
+                        let from = square(words.next().unwrap());
+                        let expected: BTreeSet<Square> = words.map(square).collect();
+                        let mut got = BTreeSet::new();
+                        for x in -15..=15 {
+                            for y in -15..=15 {
+                                let to = Square::new(x, y);
+                                let promos = [None, Some(Kind::Queen), Some(Kind::Knight)];
+                                if promos.into_iter().any(|p| legal_from(pos, from, to, p)) {
+                                    got.insert(to);
+                                }
+                            }
+                        }
+                        if got != expected {
+                            failures.push(format!("{title}: {icn}\n   from {from}: got {got:?}\n   expected {expected:?}"));
+                        }
+                    }
+                    other => panic!("unknown record {other}"),
+                }
+            }
+        }
+    }
+    assert!(positions >= 39, "{positions}");
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

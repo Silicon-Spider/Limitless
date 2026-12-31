@@ -1,0 +1,199 @@
+# Tricky positions with the verdict of infinitechess.org.
+# position: title; icn; then moves that are legal or illegal, and complete lists of
+# destinations (within 15 squares of the origin) of the piece on a square.
+# Left out: neutral pieces other than obstacles and voids, which the engine does not
+# support; a slide by 10^21 squares, which exceeds its range; and a promotion letter in
+# the wrong case, which the reader tolerates.
+position	1. Huygen: prime distances only; non-prime squares are transparent
+icn	w HU0,0|r4,0|P6,0|r11,0|r13,0|K100,101|k-100,-101
+legal	0,0>2,0
+legal	0,0>3,0
+legal	0,0>5,0
+legal	0,0>7,0
+legal	0,0>11,0
+illegal	0,0>1,0
+illegal	0,0>4,0
+illegal	0,0>6,0
+illegal	0,0>9,0
+illegal	0,0>13,0
+position	2. Huygen and voids
+icn	w HU0,0|vo4,0|vo7,0|K100,101|k-100,-101
+legal	0,0>5,0
+legal	0,0>3,0
+illegal	0,0>4,0
+illegal	0,0>7,0
+illegal	0,0>11,0
+position	3. Interposing against a huygen: only squares at a prime distance FROM THE HUYGEN work
+icn	w K0,0|R4,5|R7,6|k100,101|hu11,0
+legal	4,5>4,0
+legal	0,0>1,0
+legal	0,0>-1,0
+illegal	7,6>7,0
+illegal	4,5>4,6
+illegal	7,6>7,7
+position	4. Piece pinned against a huygen
+icn	w K0,0|R6,0|k100,101|hu11,0
+complete	6,0 4,0 8,0 9,0 11,0
+position	5. Own huygen hops over its own king to interpose
+icn	w K0,0|HU-4,0|r5,0|k40,41
+complete	-4,0 1,0 3,0
+illegal	-4,0>-2,0
+illegal	0,0>1,0
+illegal	0,0>-1,0
+position	6. A king next to a huygen is not attacked
+icn	w K0,0|hu1,0|k40,41
+complete	0,0 -1,-1 0,-1 1,-1 1,0 -1,1 0,1 1,1
+legal	0,0>1,0
+legal	0,0>0,1
+illegal	0,0>-1,0
+position	7. Rose: a square blocked one way round may be reachable the other way round
+icn	w RO0,0|P1,2|P2,1|K40,40|k-40,40
+legal	0,0>3,3
+illegal	0,0>1,2
+illegal	0,0>2,1
+position	8. Rose: all four routes cut
+icn	w RO0,0|P1,2|P2,1|p5,2|p-3,3|K40,40|k-40,40
+legal	0,0>5,2
+legal	0,0>-3,3
+illegal	0,0>3,3
+position	9. Rose check by two routes cannot be blocked
+icn	w K0,0|R5,5|ro4,4|k40,40
+complete	5,5
+legal	0,0>1,0
+illegal	5,5>5,2
+illegal	0,0>1,1
+position	10. Same rose check with one route already closed: now a block works
+icn	w K0,0|P-1,2|R5,9|ro4,4|k40,40
+complete	5,9 5,2
+position	11. Piece pinned on a rose path
+icn	w K0,0|R5,2|ro6,0|P5,-2|k40,40
+complete	5,2 1,2
+position	12. Knightrider: only its landing squares matter for blocking
+icn	w K0,0|R3,9|B-2,8|N2,3|nr4,8|k40,40
+complete	3,9 3,6
+complete	-2,8 2,4
+complete	2,3
+position	13. Obstacles are capturable by everything, voids by nothing; obstacles shield
+icn	w (8|1) K0,0|ob1,0|r5,0|vo0,1|P-3,-3+|ob-2,-2|ob-3,-1|k50,50
+complete	0,0 -1,-1 0,-1 1,-1 -1,0 -1,1 1,1
+complete	-3,-3 -3,-2 -2,-2
+position	14. Pawn passes over a promotion rank
+icn	w (3|-3) P0,2+|P5,5|K50,50|k-50,50
+legal	0,2>0,3=Q
+legal	0,2>0,4
+legal	5,5>5,6
+illegal	0,2>0,3
+illegal	0,2>0,4=Q
+illegal	5,5>5,6=Q
+position	15. Forced promotion, allowed list, colour of the promoted piece
+icn	w (8;q,am,hu|1;n) P0,7|r1,8|K50,50|k-50,50
+legal	0,7>0,8=Q
+legal	0,7>0,8=AM
+legal	0,7>1,8=HU
+illegal	0,7>0,8
+illegal	0,7>0,8=N
+illegal	0,7>0,8=R
+position	16. Double push that promotes, then en passant takes the promoted piece
+icn	w (4;q,n|2;q,n) P0,2+|p1,4|k50,50|K-50,50
+legal	0,2>0,4=Q
+illegal	0,2>0,4
+position	17. En-passant state is recorded even when nobody can use it, and lasts one ply
+icn	w (8|1) P0,2+|p5,4|k50,50|K-50,50
+position	18. En passant removes the checking pawn
+icn	w (8|1) P4,2+|p5,4|k3,5|K50,50
+position	19. En passant illegal: both pawns leave the rank
+icn	b 0,3 0/100 1 (8|1) P0,4|p1,4|k-5,4|R9,4|K50,50
+complete	1,4 1,3
+illegal	1,4>0,3
+position	20. En passant illegal: the captured pawn was shielding the king
+icn	b 0,3 0/100 1 (8|1) P0,4|p1,4|k3,1|B-2,6|K50,50
+legal	1,4>1,3
+illegal	1,4>0,3
+position	21. Castling partner may be any piece except pawn, king, royal centaur; distance at least 3
+icn	w K0,1+|GU3,1+|HA-30,1+|k0,40
+legal	0,1>2,1
+legal	0,1>-2,1
+position	22. Castling: distance 2 is too close, and only the NEAREST piece on the rank counts
+icn	w K0,1+|R2,1+|R9,1+|R-5,1|R-9,1+|k0,40
+illegal	0,1>2,1
+illegal	0,1>-2,1
+position	23. Castling exposes the king along its own rank
+icn	w K0,1+|R5,1+|r9,1|k40,41
+legal	0,1>1,1
+illegal	0,1>2,1
+position	24. Castling out of / through check (opponent wins by checkmate)
+icn	w K0,1+|R5,1+|R-5,1+|r1,9|r3,9|r5,20|k0,40
+legal	0,1>-2,1
+illegal	0,1>2,1
+position	25. Castling when the opponent does not win by checkmate
+icn	w royalcapture K0,1+|R5,1+|R-5,1+|r0,9|r1,9|r2,9|r-1,9|r-2,9|k0,40
+legal	0,1>2,1
+legal	0,1>-2,1
+position	26. Royal centaur castles too; royal queen can be a partner but not an initiator
+icn	w RC0,1+|RQ5,1+|k0,40
+legal	0,1>2,1
+legal	0,1>2,2
+illegal	0,1>-2,1
+position	27. Several royals: every one must be safe
+icn	w K0,0|K5,0|R20,1|r5,9|k40,40
+complete	0,0
+complete	20,1 5,1
+legal	5,0>4,0
+position	28. Royal fork is mate if the forker cannot be taken
+icn	w K0,0|K4,0|n2,1|R3,8|k40,40
+illegal	0,0>1,1
+illegal	4,0>3,1
+illegal	3,8>3,1
+position	29. Any royal in check forbids castling with any other king
+icn	w K0,1+|R5,1+|K20,5|r20,9|k0,40
+illegal	0,1>2,1
+position	30. royalcapture: king safety is not a rule
+icn	w royalcapture K0,0|N7,7|r5,0|k40,40
+legal	7,7>8,9
+legal	0,0>1,0
+position	31. Asymmetric win conditions: what counts is the OPPONENT's list
+icn	b (royalcapture|checkmate) K0,0|R40,30|r-9,-9|k40,40
+legal	-9,-9>-9,0
+legal	40,40>40,41
+position	32. Royal queen: may slide THROUGH attacked squares, not onto them
+icn	w RQ0,0|r5,9|k40,41
+legal	0,0>4,0
+legal	0,0>6,0
+legal	0,0>9,0
+illegal	0,0>5,0
+illegal	0,0>5,5
+position	33. World border: ride, hop path and leap all stop at the inclusive border
+icn	w 0/100 1 0,20,0,20 RO5,0|HU1,0|K20,20|k0,20
+legal	5,0>5,6
+legal	1,0>20,0
+legal	5,0>9,0
+illegal	5,0>7,-1
+illegal	1,0>24,0
+illegal	5,0>5,-6
+position	34. Infinite board
+icn	w R0,0|HU3,1|K5,5|k-5,-7
+legal	3,1>1000006,1
+illegal	3,1>1000007,1
+position	35. Double push is a per-pawn right, not a rank rule; it is lost by any move
+icn	w (8|1) P0,-37+|P3,2|P6,2+|k50,50|K-50,50
+legal	0,-37>0,-35
+legal	6,2>6,4
+illegal	3,2>3,4
+position	37. Double check on one line: a block CAN resolve it, capturing the front checker may NOT
+icn	w K0,0|R4,5|R3,6|R5,7|r5,0|hu11,0|k40,41
+legal	4,5>4,0
+illegal	3,6>3,0
+illegal	5,7>5,0
+position	38. One block against two checkers of different kind
+icn	w K0,0|P1,-2|P1,2|P-1,-2|R4,7|r8,0|ro5,-2|k40,41
+complete	4,7 4,0
+position	39. Pinned although another own piece stands in between
+icn	w K0,0|N5,0|P3,0|hu7,0|k40,41
+complete	5,0
+legal	3,0>3,1
+position	40. Stalemate/mate detection blind spot for huygens
+icn	b 0/100 1 1,8,1,8 k1,8|Q2,6|K8,8|hu8,1|p8,3|P8,2|p6,1|vo5,1
+complete	1,8
+complete	8,1
+complete	8,3
+complete	6,1
