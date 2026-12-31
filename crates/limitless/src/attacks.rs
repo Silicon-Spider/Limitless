@@ -11,12 +11,13 @@
 //! square or it does not, and if it does, its own link in that direction tells
 //! whether anything stands in between.
 
+use crate::few::Few;
 use crate::geometry::{
     Coord, Square, along, axis_between, intersection, is_prime, line_key, orthodox_axis_between,
 };
-use crate::graph::{Dir, Id, NONE, opposite};
+use crate::graph::{Dir, Id, NONE};
 use crate::piece::{Color, Kind, Piece, leapers_by_offset};
-use crate::position::{Class, Position};
+use crate::position::{Class, Move, MoveKind, Position};
 
 /// Knight steps in circular order; a rose turns by one entry per step.
 const CIRCLE: [(Coord, Coord); 8] = [
@@ -47,14 +48,6 @@ pub fn rose_path(from: Square, start: usize, clockwise: bool) -> impl Iterator<I
 /// All sixteen rose paths as (start, sense) pairs.
 pub fn rose_paths() -> impl Iterator<Item = (usize, bool)> {
     (0..8).flat_map(|s| [(s, true), (s, false)])
-}
-
-/// The pieces that take part in an attack query. More than a handful of
-/// simultaneous attackers on one square is possible but rare, so this spills to
-/// the heap only in absurd positions.
-#[derive(Clone, Debug, Default)]
-pub struct Attackers {
-    pub ids: Vec<Id>,
 }
 
 impl Position {
@@ -118,6 +111,9 @@ impl Position {
             for s in rose_path(from, start, sense) {
                 if s == to {
                     return true;
+                }
+                if !self.rules.border.contains(s) {
+                    return false;
                 }
                 let blocker = self.graph.at(s);
                 if blocker != NONE && blocker != ghost {
@@ -254,26 +250,32 @@ impl Position {
     }
 }
 
-/// A piece that may only move along one line, or a royal would be exposed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pin {
+/// A piece that is the only thing between a royal and a slider on one line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Shield {
     pub id: Id,
     pub axis: u8,
 }
 
-/// Everything about checks and pins in a position, computed once per node.
-#[derive(Clone, Debug)]
+/// Everything about checks, pins and discovered checks in a position, computed
+/// once per node.
+#[derive(Clone, Copy, Debug)]
 pub struct CheckInfo {
     /// Enemy pieces giving check.
-    pub checkers: Vec<Id>,
-    pub pins: Vec<Pin>,
+    pub checkers: Few<Id, 8>,
+    /// Own pieces that may only move along a line without exposing a royal.
+    pub pins: Few<Shield, 16>,
+    /// Own pieces that give a discovered check when they leave a line.
+    pub discoverers: Few<Shield, 16>,
     /// The checked royal (the only royal, or the first of several in check).
     pub royal: Id,
     /// More than one royal is in check at once.
     pub several_royals: bool,
-    /// Pins and blocks by roses or huygens do not follow the simple pattern, so
-    /// legality must be verified by playing the move.
+    /// Pins and blocks by enemy roses or huygens do not follow the simple
+    /// pattern, so legality must be verified by playing the move.
     pub irregular: bool,
+    /// The same for checks given by own roses and huygens.
+    pub irregular_checks: bool,
 }
 
 impl CheckInfo {
@@ -284,17 +286,28 @@ impl CheckInfo {
 }
 
 impl Position {
-    /// Checks and pins against the side to move.
+    #[inline(always)]
+    fn has_irregular_pieces(&self, color: Color) -> bool {
+        self.count(color, Kind::Huygen) + self.count(color, Kind::Rose) > 0
+    }
+
+    /// Checks, pins and discovered checks from the point of view of the side to
+    /// move.
     pub fn check_info(&self) -> CheckInfo {
         let us = self.turn();
         let them = us.other();
         let mut info = CheckInfo {
-            checkers: Vec::new(),
-            pins: Vec::new(),
+            checkers: Few::default(),
+            pins: Few::default(),
+            discoverers: Few::default(),
             royal: NONE,
             several_royals: false,
-            irregular: self.count(them, Kind::Huygen) + self.count(them, Kind::Rose) > 0,
+            irregular: self.has_irregular_pieces(them),
+            irregular_checks: self.has_irregular_pieces(us),
         };
+        // Should a list ever overflow, fall back to verifying moves by playing
+        // them, which needs no lists.
+        let mut complete = true;
         for &royal in self.royals(us) {
             let node = self.node(royal);
             let before = info.checkers.len();
@@ -307,19 +320,13 @@ impl Position {
                 let p = self.node(first).piece;
                 if p.is(them) {
                     if p.kind().slides() >> axis & 1 == 1 {
-                        info.checkers.push(first);
+                        complete &= info.checkers.push(first);
                     }
-                } else if p.is(us) || p.kind() == Kind::Obstacle {
-                    let second = self.graph.next(first, dir);
-                    if p.is(us) && second != NONE {
-                        let q = self.node(second).piece;
-                        if q.is(them) && q.kind().slides() >> axis & 1 == 1 {
-                            info.pins.push(Pin {
-                                id: first,
-                                axis: axis as u8,
-                            });
-                        }
-                    }
+                } else if p.is(us) && self.slider_behind(first, dir, them) {
+                    complete &= info.pins.push(Shield {
+                        id: first,
+                        axis: axis as u8,
+                    });
                 }
             }
             let at = node.at;
@@ -332,16 +339,16 @@ impl Position {
                     if leaps
                         || matches!(kind, Kind::Huygen | Kind::Rose) && self.attacks(id, at, NONE)
                     {
-                        info.checkers.push(id);
+                        complete &= info.checkers.push(id);
                     }
                 }
             }
             let pawn = self.pawn_attacker(at, them, NONE);
             if pawn != NONE {
-                info.checkers.push(pawn);
+                complete &= info.checkers.push(pawn);
                 let second = self.pawn_attacker(at, them, pawn);
                 if second != NONE {
-                    info.checkers.push(second);
+                    complete &= info.checkers.push(second);
                 }
             }
             if info.checkers.len() > before {
@@ -352,7 +359,85 @@ impl Position {
                 }
             }
         }
+        for &royal in self.royals(them) {
+            let node = self.node(royal);
+            for dir in 0..2 * self.graph.axes() {
+                let first = node.link[dir];
+                if first != NONE
+                    && self.node(first).piece.is(us)
+                    && self.slider_behind(first, dir, us)
+                {
+                    let shield = Shield {
+                        id: first,
+                        axis: (dir / 2) as u8,
+                    };
+                    info.irregular_checks |= !info.discoverers.push(shield);
+                }
+            }
+        }
+        info.irregular |= !complete;
         info
+    }
+
+    /// Whether the next piece beyond `id` in a direction is a slider of `color`
+    /// that attacks back along that line.
+    #[inline(always)]
+    fn slider_behind(&self, id: Id, dir: Dir, color: Color) -> bool {
+        let second = self.graph.next(id, dir);
+        second != NONE && {
+            let q = self.node(second).piece;
+            q.is(color) && q.kind().slides() >> (dir / 2) & 1 == 1
+        }
+    }
+
+    /// Whether a legal move attacks an enemy royal, directly or by discovery.
+    pub fn gives_check(&mut self, mv: Move, info: &CheckInfo) -> bool {
+        let us = self.turn();
+        if info.irregular_checks || matches!(mv.kind, MoveKind::EnPassant | MoveKind::Castle) {
+            self.make(mv);
+            let check = self.in_check(us.other());
+            self.unmake();
+            return check;
+        }
+        for shield in &info.discoverers[..] {
+            if shield.id == mv.id {
+                let axis = shield.axis as usize;
+                if line_key(axis, mv.to) != line_key(axis, self.node(mv.id).at) {
+                    return true;
+                }
+            }
+        }
+        let kind = mv.promo.unwrap_or(self.kind(mv.id));
+        self.royals(us.other()).iter().any(|&royal| {
+            let at = self.node(royal).at;
+            let (dx, dy) = (at.x - mv.to.x, at.y - mv.to.y);
+            if kind == Kind::Pawn {
+                return dy == us.forward() && dx.abs() == 1;
+            }
+            if leapers_by_offset(dx, dy) >> kind.index() & 1 == 1 {
+                return true;
+            }
+            let slides = kind.slides();
+            if slides == 0 || at == mv.to {
+                return false;
+            }
+            let Some(axis) = axis_between(mv.to, at) else {
+                return false;
+            };
+            if slides >> axis & 1 == 0 {
+                return false;
+            }
+            // Seen from the royal: is anything nearer than the destination?
+            let dir = Self::direction(axis, at, mv.to);
+            let mut nearest = self.graph.next(royal, dir);
+            if nearest == mv.id {
+                nearest = self.graph.next(nearest, dir);
+            }
+            nearest == NONE || {
+                let t = along(axis, at);
+                (along(axis, self.node(nearest).at) - t).abs() >= (along(axis, mv.to) - t).abs()
+            }
+        })
     }
 
     /// Whether `s` lies strictly between two squares that share a line of
@@ -371,11 +456,5 @@ impl Position {
     #[inline(always)]
     pub fn crossing(from: Square, axis: usize, other_axis: usize, key: Coord) -> Option<Square> {
         intersection(axis, line_key(axis, from), other_axis, key)
-    }
-
-    /// First blocker of `id` seen in the direction opposite to `dir`.
-    #[inline(always)]
-    pub fn behind(&self, id: Id, dir: Dir) -> Id {
-        self.graph.next(id, opposite(dir))
     }
 }

@@ -36,8 +36,48 @@
 use crate::attacks::{CheckInfo, rose_path, rose_paths};
 use crate::geometry::{Coord, STEP, Square, along, is_prime, line_key, square_on};
 use crate::graph::{Dir, Id, NONE};
-use crate::piece::{Color, Kind, RIDER_AXES};
+use crate::piece::{Color, Kind, Piece, RIDER_AXES};
 use crate::position::{Class, MIN_CASTLING_DISTANCE, Move, MoveKind, Position};
+use crate::values::nominal;
+
+/// A generated move with the tactical merit the generator already knows about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Candidate {
+    pub mv: Move,
+    /// Centipawns worth of enemy pieces this move newly attacks, plus own
+    /// pieces it comes to protect. Only filled in for slides.
+    pub merit: i32,
+}
+
+/// Output of the generator.
+#[derive(Clone, Default)]
+pub struct MoveList(pub Vec<Candidate>);
+
+impl MoveList {
+    pub fn with_capacity(n: usize) -> MoveList {
+        MoveList(Vec::with_capacity(n))
+    }
+
+    #[inline(always)]
+    pub fn push(&mut self, mv: Move) {
+        self.0.push(Candidate { mv, merit: 0 });
+    }
+
+    #[inline(always)]
+    pub fn extend(&mut self, moves: impl Iterator<Item = Move>) {
+        self.0.extend(moves.map(|mv| Candidate { mv, merit: 0 }));
+    }
+
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 /// Which promotions to push for a promoting move. The best one counts as a
 /// tactical move and is generated together with the captures.
@@ -234,7 +274,7 @@ impl Position {
         if royal_moves {
             return !self.is_square_attacked(mv.to, us.other(), mv.id);
         }
-        for pin in &info.pins {
+        for pin in &info.pins[..] {
             if pin.id == mv.id {
                 let axis = pin.axis as usize;
                 if line_key(axis, mv.to) != line_key(axis, self.node(mv.id).at) {
@@ -273,7 +313,7 @@ impl Position {
     // -- captures ------------------------------------------------------------------
 
     /// All captures of enemy pieces, and promotions to the best piece.
-    pub fn generate_captures(&self, breadth: Breadth, out: &mut Vec<Move>) {
+    pub fn generate_captures(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         for &id in self.list(us, Class::Slider) {
             self.slider_captures(id, us, out);
@@ -295,7 +335,7 @@ impl Position {
     }
 
     #[inline(always)]
-    fn slider_captures(&self, id: Id, us: Color, out: &mut Vec<Move>) {
+    fn slider_captures(&self, id: Id, us: Color, out: &mut MoveList) {
         let node = self.node(id);
         let slides = node.piece.kind().slides();
         for dir in slide_dirs(slides) {
@@ -309,7 +349,7 @@ impl Position {
     /// Pushes the leaps of a piece whose destination satisfies `accept`, which
     /// is given the occupant of the square.
     #[inline(always)]
-    fn leaper_moves(&self, id: Id, out: &mut Vec<Move>, accept: impl Fn(Id) -> bool) {
+    fn leaper_moves(&self, id: Id, out: &mut MoveList, accept: impl Fn(Id) -> bool) {
         let node = self.node(id);
         for &(dx, dy) in node.piece.kind().leaps() {
             let to = node.at.offset(dx as Coord, dy as Coord);
@@ -321,7 +361,7 @@ impl Position {
     }
 
     /// The first piece at a prime distance in each direction, if accepted.
-    fn huygen_captures(&self, id: Id, out: &mut Vec<Move>, accept: impl Fn(Id) -> bool) {
+    fn huygen_captures(&self, id: Id, out: &mut MoveList, accept: impl Fn(Id) -> bool) {
         for dir in 0..4 {
             if let Some((n, _)) = self.huygen_blocker(id, dir)
                 && accept(n)
@@ -344,7 +384,7 @@ impl Position {
         None
     }
 
-    fn rose_moves(&self, id: Id, out: &mut Vec<Move>, accept: impl Fn(Id) -> bool) {
+    fn rose_moves(&self, id: Id, out: &mut MoveList, accept: impl Fn(Id) -> bool) {
         let from = self.node(id).at;
         let start = out.len();
         for (heading, sense) in rose_paths() {
@@ -354,7 +394,7 @@ impl Position {
                 }
                 let target = self.graph.at(to);
                 // Different circles meet, so avoid duplicates.
-                if accept(target) && !out[start..].iter().any(|m| m.to == to) {
+                if accept(target) && !out.0[start..].iter().any(|c| c.mv.to == to) {
                     out.push(Move::new(id, to, target));
                 }
                 if target != NONE {
@@ -382,7 +422,7 @@ impl Position {
 
     /// Pushes a pawn move, once per sensible promotion if it promotes.
     #[inline(always)]
-    fn push_pawn_move(&self, mv: Move, which: Promote, breadth: Breadth, out: &mut Vec<Move>) {
+    fn push_pawn_move(&self, mv: Move, which: Promote, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         if self.promotes(us, mv.to.y) {
             let kinds = self.promotion_choices(us, breadth);
@@ -400,7 +440,7 @@ impl Position {
         }
     }
 
-    fn pawn_captures(&self, breadth: Breadth, out: &mut Vec<Move>) {
+    fn pawn_captures(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         let forward = us.forward();
         for &id in self.list(us, Class::Pawn) {
@@ -420,15 +460,21 @@ impl Position {
                 self.push_pawn_move(Move::new(id, to, NONE), Promote::Best, breadth, out);
             }
         }
-        if let Some(ep) = self.state().ep {
-            for dx in [-1, 1] {
-                let id = self.graph.at(ep.target.offset(dx, -forward));
-                if id != NONE
-                    && self.node(id).piece == crate::piece::Piece::new(Kind::Pawn, us)
-                    && let Some(mv) = self.complete_pawn_move(id, ep.target, NONE, None)
-                {
-                    out.push(mv);
-                }
+        self.en_passant_captures(breadth, out);
+    }
+
+    /// En passant captures, which may promote at the same time in variants where
+    /// the promotion rank lies next to the opponent's pawns.
+    fn en_passant_captures(&self, breadth: Breadth, out: &mut MoveList) {
+        let Some(ep) = self.state().ep else { return };
+        let us = self.turn();
+        let pawn = Piece::new(Kind::Pawn, us);
+        for dx in [-1, 1] {
+            let id = self.graph.at(ep.target.offset(dx, -us.forward()));
+            if id != NONE && self.node(id).piece == pawn {
+                let mut mv = Move::new(id, ep.target, ep.pawn);
+                mv.kind = MoveKind::EnPassant;
+                self.push_pawn_move(mv, Promote::All, breadth, out);
             }
         }
     }
@@ -437,7 +483,7 @@ impl Position {
 
     /// All quiet moves of pawns, leapers and royals, castling, captures of
     /// obstacles, lesser promotions, and candidate moves of sliders.
-    pub fn generate_quiets(&self, breadth: Breadth, out: &mut Vec<Move>) {
+    pub fn generate_quiets(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         self.pawn_quiets(breadth, out);
         for class in [Class::Leaper, Class::Royal] {
@@ -457,7 +503,7 @@ impl Position {
         self.slider_quiets(breadth, out);
     }
 
-    fn pawn_quiets(&self, breadth: Breadth, out: &mut Vec<Move>) {
+    fn pawn_quiets(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         let forward = us.forward();
         for &id in self.list(us, Class::Pawn) {
@@ -496,7 +542,7 @@ impl Position {
         }
     }
 
-    fn huygen_quiets(&self, id: Id, breadth: Breadth, out: &mut Vec<Move>) {
+    fn huygen_quiets(&self, id: Id, breadth: Breadth, out: &mut MoveList) {
         let from = self.node(id).at;
         for dir in 0..4 {
             let blocker = self.huygen_blocker(id, dir);
@@ -523,7 +569,7 @@ impl Position {
     }
 
     /// Candidate squares for the sliding part of all pieces of the side to move.
-    fn slider_quiets(&self, breadth: Breadth, out: &mut Vec<Move>) {
+    fn slider_quiets(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         let them = us.other();
         let targets = self.slider_targets(us, breadth);
@@ -539,9 +585,20 @@ impl Position {
                     continue;
                 }
                 self.short_steps(id, slides, breadth, out);
-                for &t in &targets {
-                    if t != id {
-                        self.squares_seeing(id, slides, t, start, out);
+                let price = nominal(self.kind(id));
+                for t in &targets {
+                    if t.id == id {
+                        continue;
+                    }
+                    let merit = if t.loose {
+                        t.value
+                    } else {
+                        (t.value - price).max(0)
+                    };
+                    // Attacking something that is protected and cheaper than
+                    // the attacker achieves nothing.
+                    if merit > 0 || breadth != Breadth::Narrow {
+                        self.squares_seeing(id, slides, t.id, merit, start, out);
                     }
                 }
                 for &royal in self.royals(them) {
@@ -552,23 +609,36 @@ impl Position {
     }
 
     /// Pieces that sliders of the side to move may want to line up with.
-    fn slider_targets(&self, us: Color, breadth: Breadth) -> Vec<Id> {
+    fn slider_targets(&self, us: Color, breadth: Breadth) -> Vec<Target> {
         let them = us.other();
-        match breadth {
-            Breadth::Narrow => {}
-            Breadth::Wide => return self.pieces(them).chain(self.pieces(us)).collect(),
-            Breadth::Complete => return Vec::new(), // everything is generated already
-        }
         let mut list = Vec::with_capacity(32);
-        list.extend(self.officers(them));
-        // Protected pawns are not worth attacking from afar.
-        list.extend(
-            self.list(them, Class::Pawn)
-                .iter()
-                .filter(|&&p| !self.is_piece_attacked(p, them)),
-        );
-        // Own pieces matter if they need protection.
-        list.extend(self.pieces(us).filter(|&p| self.is_piece_attacked(p, them)));
+        if breadth == Breadth::Complete {
+            return list; // everything is generated already
+        }
+        for id in self.pieces(them) {
+            let kind = self.kind(id);
+            list.push(Target {
+                id,
+                value: if kind.is_royal() {
+                    CHECK_MERIT
+                } else {
+                    nominal(kind)
+                },
+                // A royal is worth attacking whether protected or not.
+                loose: kind.is_royal() || !self.is_piece_attacked(id, them),
+            });
+        }
+        for id in self.pieces(us) {
+            let kind = self.kind(id);
+            let attacked = !kind.is_royal() && self.is_piece_attacked(id, them);
+            if attacked || breadth == Breadth::Wide {
+                list.push(Target {
+                    id,
+                    value: if attacked { nominal(kind) / 4 } else { 0 },
+                    loose: true,
+                });
+            }
+        }
         list
     }
 
@@ -590,10 +660,19 @@ impl Position {
         (lo, hi)
     }
 
+    /// Adds a slide unless the square is already on the list, in which case the
+    /// merits add up: a square that attacks two pieces is a fork.
     #[inline(always)]
-    fn push_unique(&self, id: Id, to: Square, start: usize, out: &mut Vec<Move>) {
-        if self.rules.border.contains(to) && !out[start..].iter().any(|m| m.to == to) {
-            out.push(Move::new(id, to, NONE));
+    fn push_unique(&self, id: Id, to: Square, merit: i32, start: usize, out: &mut MoveList) {
+        if !self.rules.border.contains(to) {
+            return;
+        }
+        match out.0[start..].iter_mut().find(|c| c.mv.to == to) {
+            Some(c) => c.merit += merit,
+            None => out.0.push(Candidate {
+                mv: Move::new(id, to, NONE),
+                merit,
+            }),
         }
     }
 
@@ -625,7 +704,7 @@ impl Position {
     /// All squares of short rays; on long ones the first few squares and the one
     /// in front of the next piece. Also captures of obstacles.
     #[inline(always)]
-    fn short_steps(&self, id: Id, slides: u8, breadth: Breadth, out: &mut Vec<Move>) {
+    fn short_steps(&self, id: Id, slides: u8, breadth: Breadth, out: &mut MoveList) {
         let node = self.node(id);
         for dir in slide_dirs(slides) {
             let axis = dir / 2;
@@ -653,7 +732,7 @@ impl Position {
     /// Each enemy piece spoils only a bounded number of squares of a ray, unless
     /// it attacks along that very ray, so looking a bounded distance ahead
     /// finds a safe square whenever there is one.
-    fn royal_slides(&self, id: Id, slides: u8, breadth: Breadth, out: &mut Vec<Move>) {
+    fn royal_slides(&self, id: Id, slides: u8, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         let them = us.other();
         let node = self.node(id);
@@ -688,7 +767,15 @@ impl Position {
     /// Squares from which slider `id` would have a clear view of `target` along
     /// a line it is not already sharing with it.
     #[inline(always)]
-    fn squares_seeing(&self, id: Id, slides: u8, target: Id, start: usize, out: &mut Vec<Move>) {
+    fn squares_seeing(
+        &self,
+        id: Id,
+        slides: u8,
+        target: Id,
+        merit: i32,
+        start: usize,
+        out: &mut MoveList,
+    ) {
         let from = self.node(id).at;
         let t_at = self.node(target).at;
         for move_axis in axes_of(slides) {
@@ -711,7 +798,7 @@ impl Position {
                 let (tlo, thi) = self.free_range(target, view_axis);
                 let v = along(view_axis, p);
                 if tlo < v && v < thi {
-                    self.push_unique(id, p, start, out);
+                    self.push_unique(id, p, merit, start, out);
                 }
             }
         }
@@ -726,7 +813,7 @@ impl Position {
         royal: Id,
         breadth: Breadth,
         start: usize,
-        out: &mut Vec<Move>,
+        out: &mut MoveList,
     ) {
         if slides & RIDER_AXES != 0 {
             return;
@@ -746,7 +833,7 @@ impl Position {
                         if let Some(p) = Self::crossing(from, move_axis, fence_axis, k) {
                             let t = along(move_axis, p);
                             if t > lo && t < hi && p != from {
-                                self.push_unique(id, p, start, out);
+                                self.push_unique(id, p, 0, start, out);
                             }
                         }
                     }
@@ -759,7 +846,7 @@ impl Position {
 
     /// All moves that might answer a check. Complete: if none of them is legal,
     /// it is mate. They still have to pass [`Position::is_legal`].
-    pub fn generate_evasions(&self, info: &CheckInfo, breadth: Breadth, out: &mut Vec<Move>) {
+    pub fn generate_evasions(&self, info: &CheckInfo, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         // The royals step aside or capture.
         for &id in self.royals(us) {
@@ -776,7 +863,7 @@ impl Position {
         if info.checkers.len() > 1 && !info.irregular {
             return;
         }
-        for &checker in &info.checkers {
+        for &checker in &info.checkers[..] {
             self.captures_of(checker, breadth, out);
             let (c, royal) = (self.node(checker), self.node(info.royal));
             match c.piece.kind() {
@@ -827,7 +914,7 @@ impl Position {
     }
 
     /// Captures of one particular piece by anything but royals.
-    fn captures_of(&self, target: Id, breadth: Breadth, out: &mut Vec<Move>) {
+    fn captures_of(&self, target: Id, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         let at = self.node(target).at;
         let mut attackers = Vec::with_capacity(8);
@@ -841,23 +928,13 @@ impl Position {
                 _ => out.push(Move::new(id, at, target)),
             }
         }
-        if let Some(ep) = self.state().ep
-            && ep.pawn == target
-        {
-            for dx in [-1, 1] {
-                let id = self.graph.at(ep.target.offset(dx, -us.forward()));
-                if id != NONE
-                    && self.node(id).piece == crate::piece::Piece::new(Kind::Pawn, us)
-                    && let Some(mv) = self.complete_pawn_move(id, ep.target, NONE, None)
-                {
-                    out.push(mv);
-                }
-            }
+        if self.state().ep.is_some_and(|ep| ep.pawn == target) {
+            self.en_passant_captures(breadth, out);
         }
     }
 
     /// Non-royal moves to one empty square.
-    fn moves_to_empty(&self, to: Square, breadth: Breadth, out: &mut Vec<Move>) {
+    fn moves_to_empty(&self, to: Square, breadth: Breadth, out: &mut MoveList) {
         if self.graph.at(to) != NONE || !self.rules.border.contains(to) {
             return;
         }
@@ -872,9 +949,9 @@ impl Position {
         self.pawn_pushes_to(to, breadth, out);
     }
 
-    fn pawn_pushes_to(&self, to: Square, breadth: Breadth, out: &mut Vec<Move>) {
+    fn pawn_pushes_to(&self, to: Square, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
-        let pawn = crate::piece::Piece::new(Kind::Pawn, us);
+        let pawn = Piece::new(Kind::Pawn, us);
         let below = to.offset(0, -us.forward());
         let id = self.graph.at(below);
         if id != NONE {
@@ -899,7 +976,7 @@ impl Position {
         a: Square,
         b: Square,
         breadth: Breadth,
-        out: &mut Vec<Move>,
+        out: &mut MoveList,
     ) {
         let us = self.turn();
         let steps = (along(axis, a) - along(axis, b)).abs();
@@ -922,7 +999,7 @@ impl Position {
                         let (lo, hi) = self.free_range(id, move_axis);
                         let t = along(move_axis, p);
                         if t > lo && t < hi && p != node.at {
-                            self.push_unique(id, p, start, out);
+                            self.push_unique(id, p, 0, start, out);
                         }
                     }
                 }
@@ -946,10 +1023,10 @@ impl Position {
                 // Drop leaps that do not land in between.
                 let mut i = start;
                 while i < out.len() {
-                    if Self::is_between(axis, a, b, out[i].to) {
+                    if Self::is_between(axis, a, b, out.0[i].mv.to) {
                         i += 1;
                     } else {
-                        out.swap_remove(i);
+                        out.0.swap_remove(i);
                     }
                 }
             }
@@ -980,7 +1057,7 @@ impl Position {
     pub fn legal_candidates(&mut self, breadth: Breadth) -> Vec<Move> {
         let info = self.check_info();
         let us = self.turn();
-        let mut moves = Vec::with_capacity(128);
+        let mut moves = MoveList::with_capacity(128);
         if info.in_check() && self.rules.must_avoid_check(us) {
             self.generate_evasions(&info, breadth, &mut moves);
         } else {
@@ -988,7 +1065,7 @@ impl Position {
             self.generate_quiets(breadth, &mut moves);
         }
         let mut out: Vec<Move> = Vec::with_capacity(moves.len());
-        for mv in moves {
+        for Candidate { mv, .. } in moves.0 {
             if self.is_legal(mv, &info) && !out.contains(&mv) {
                 out.push(mv);
             }
@@ -1003,6 +1080,17 @@ impl Position {
         !self.legal_candidates(Breadth::Wide).is_empty()
     }
 }
+
+/// A piece that a slider may want to attack or protect.
+struct Target {
+    id: Id,
+    value: i32,
+    /// Not protected (enemy) or in need of protection (own).
+    loose: bool,
+}
+
+/// Merit of a move that gives check.
+const CHECK_MERIT: i32 = 300;
 
 /// Directions belonging to a set of axes.
 #[inline(always)]
