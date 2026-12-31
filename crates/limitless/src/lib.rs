@@ -16,6 +16,7 @@ pub mod rng;
 pub mod rules;
 pub mod search;
 pub mod see;
+mod slides;
 pub mod tt;
 pub mod values;
 pub mod variants;

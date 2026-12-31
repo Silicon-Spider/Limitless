@@ -31,23 +31,59 @@ const CIRCLE: [(Coord, Coord); 8] = [
     (-1, 2),
 ];
 
-/// Squares a rose passes on one of its sixteen circular paths.
-#[inline]
-pub fn rose_path(from: Square, start: usize, clockwise: bool) -> impl Iterator<Item = Square> {
-    let turn = if clockwise { 1 } else { 7 };
-    let mut at = from;
-    let mut heading = start;
-    (0..7).map(move |_| {
-        let (dx, dy) = CIRCLE[heading];
-        at = at.offset(dx, dy);
-        heading = (heading + turn) & 7;
-        at
-    })
-}
+/// Number of circular paths of a rose: eight first steps, two senses of rotation.
+pub const ROSE_PATHS: usize = 16;
+/// Steps before a path would return to its start.
+const ROSE_STEPS: usize = 7;
+/// The circles through a square all fit into a box of this radius around it.
+const ROSE_RADIUS: Coord = 6;
 
-/// All sixteen rose paths as (start, sense) pairs.
-pub fn rose_paths() -> impl Iterator<Item = (usize, bool)> {
-    (0..8).flat_map(|s| [(s, true), (s, false)])
+/// Offsets of the squares on each path, in order.
+static ROSE_OFFSETS: [[(i8, i8); ROSE_STEPS]; ROSE_PATHS] = {
+    let mut t = [[(0, 0); ROSE_STEPS]; ROSE_PATHS];
+    let mut p = 0;
+    while p < ROSE_PATHS {
+        let turn = if p % 2 == 0 { 1 } else { 7 };
+        let mut heading = p / 2;
+        let (mut x, mut y) = (0, 0);
+        let mut i = 0;
+        while i < ROSE_STEPS {
+            x += CIRCLE[heading].0;
+            y += CIRCLE[heading].1;
+            t[p][i] = (x as i8, y as i8);
+            heading = (heading + turn) % 8;
+            i += 1;
+        }
+        p += 1;
+    }
+    t
+};
+
+const ROSE_SIDE: usize = 2 * ROSE_RADIUS as usize + 1;
+
+/// For every offset, the set of paths that lead there. A rose reaches only 32
+/// different squares, so most questions are answered by a zero in this table.
+static ROSE_THROUGH: [[u16; ROSE_SIDE]; ROSE_SIDE] = {
+    let mut t = [[0; ROSE_SIDE]; ROSE_SIDE];
+    let mut p = 0;
+    while p < ROSE_PATHS {
+        let mut i = 0;
+        while i < ROSE_STEPS {
+            let (x, y) = ROSE_OFFSETS[p][i];
+            t[(y + ROSE_RADIUS as i8) as usize][(x + ROSE_RADIUS as i8) as usize] |= 1 << p;
+            i += 1;
+        }
+        p += 1;
+    }
+    t
+};
+
+/// Squares a rose passes on one of its paths.
+#[inline]
+pub fn rose_path(from: Square, path: usize) -> impl Iterator<Item = Square> {
+    ROSE_OFFSETS[path]
+        .iter()
+        .map(move |&(dx, dy)| from.offset(dx as Coord, dy as Coord))
 }
 
 impl Position {
@@ -103,25 +139,58 @@ impl Position {
 
     fn rose_reaches(&self, id: Id, to: Square, ghost: Id) -> bool {
         let from = self.node(id).at;
-        // The circles through a square all fit into a 13x13 box around it.
-        if from.chebyshev(to) > 6 {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        if dx.abs() > ROSE_RADIUS || dy.abs() > ROSE_RADIUS {
             return false;
         }
-        rose_paths().any(|(start, sense)| {
-            for s in rose_path(from, start, sense) {
+        let mut paths = ROSE_THROUGH[(dy + ROSE_RADIUS) as usize][(dx + ROSE_RADIUS) as usize];
+        while paths != 0 {
+            let path = paths.trailing_zeros() as usize;
+            paths &= paths - 1;
+            for s in rose_path(from, path) {
                 if s == to {
                     return true;
                 }
-                if !self.rules.border.contains(s) {
-                    return false;
-                }
                 let blocker = self.graph.at(s);
-                if blocker != NONE && blocker != ghost {
-                    return false;
+                if blocker != NONE && blocker != ghost || !self.rules.border.contains(s) {
+                    break;
                 }
             }
-            false
-        })
+        }
+        false
+    }
+
+    /// Calls `f` for every piece a rose attacks or protects, once each.
+    pub fn rose_contacts(&self, id: Id, mut f: impl FnMut(Id)) {
+        let from = self.node(id).at;
+        let mut seen: Few<Id, ROSE_PATHS> = Few::default();
+        for path in 0..ROSE_PATHS {
+            for s in rose_path(from, path) {
+                let n = self.graph.at(s);
+                if n != NONE {
+                    if !seen.contains(&n) && seen.push(n) {
+                        f(n);
+                    }
+                    break;
+                }
+                if !self.rules.border.contains(s) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Nearest piece at a prime distance from a huygen, with the distance.
+    pub fn huygen_blocker(&self, id: Id, dir: Dir) -> Option<(Id, Coord)> {
+        let mut n = self.graph.next(id, dir);
+        while n != NONE {
+            let d = self.graph.steps(dir / 2, id, n);
+            if is_prime(d) {
+                return Some((n, d));
+            }
+            n = self.graph.next(n, dir);
+        }
+        None
     }
 
     /// Whether piece `id` attacks square `to` in the current position. `ghost`

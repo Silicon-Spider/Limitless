@@ -548,13 +548,15 @@ impl<T: Tracer> Pass<'_, T> {
         bears
     }
 
-    /// Huygens and roses have no simple lines; look at each piece in turn.
+    /// Huygens and roses do not move along simple lines.
     #[cold]
     fn irregular_contacts(&mut self, id: Id, value: i32, us: Color) {
         let pos = self.pos;
-        for side in Color::PLAYERS {
-            for target in pos.pieces(side) {
-                if target != id && pos.attacks(id, pos.node(target).at, NONE) {
+        if pos.node(id).piece.kind() == Kind::Rose {
+            pos.rose_contacts(id, |target| self.mark(target, us, value));
+        } else {
+            for dir in 0..4 {
+                if let Some((target, _)) = pos.huygen_blocker(id, dir) {
                     self.mark(target, us, value);
                 }
             }

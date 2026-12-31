@@ -200,7 +200,7 @@ impl Worker {
             Move::NULL,
             [Move::NULL; 2],
             Default::default(),
-            Breadth::Wide,
+            Breadth::Root,
             Default::default(),
         );
         self.root_moves.clear();

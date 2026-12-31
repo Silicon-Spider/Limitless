@@ -149,6 +149,61 @@ pub fn intersection(axis_a: usize, key_a: Coord, axis_b: usize, key_b: Coord) ->
     }
 }
 
+/// Where a piece travelling along one line meets the parallel lines of another
+/// family, prepared so that many of them can be tried quickly.
+///
+/// For a fixed line of travel, the meeting point depends linearly on the key of
+/// the other line: `t = (a * key + b) / d`, and the position `v` along the other
+/// line depends linearly on `t`.
+#[derive(Clone, Copy, Debug)]
+pub struct Crossing {
+    a: Coord,
+    b: Coord,
+    d: Coord,
+    v_slope: Coord,
+    v_base: Coord,
+}
+
+impl Crossing {
+    /// Travel along `axis` through `from`, meeting lines of family `other`.
+    #[inline(always)]
+    pub fn new(from: Square, axis: usize, other: usize) -> Crossing {
+        let own = line_key(axis, from);
+        let (a1, b1) = KEY_COEF[axis];
+        let (a2, b2) = KEY_COEF[other];
+        let det = a1 * b2 - a2 * b1;
+        let sign = det.signum();
+        let (a, b) = if T_IS_X[axis] {
+            (-b1, own * b2)
+        } else {
+            (a1, -a2 * own)
+        };
+        let v_base = along(other, square_on(axis, own, 0));
+        Crossing {
+            a: a * sign,
+            b: b * sign,
+            d: det * sign,
+            v_base,
+            v_slope: along(other, square_on(axis, own, 1)) - v_base,
+        }
+    }
+
+    /// Positions along the line of travel and along the other line, if the two
+    /// meet on a square.
+    #[inline(always)]
+    pub fn at(&self, key: Coord) -> Option<(Coord, Coord)> {
+        let n = self.a * key + self.b;
+        let t = match self.d {
+            1 => n,
+            2 if n & 1 == 0 => n >> 1,
+            2 => return None,
+            d if n % d == 0 => n / d,
+            _ => return None,
+        };
+        Some((t, self.v_slope * t + self.v_base))
+    }
+}
+
 /// The orthodox axis that joins two distinct squares, if any.
 #[inline(always)]
 pub fn orthodox_axis_between(a: Square, b: Square) -> Option<usize> {
@@ -318,6 +373,23 @@ mod tests {
                             assert_eq!(line_key(a, p), ka);
                             assert_eq!(line_key(b, p), kb);
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_crossings_equal_general_ones() {
+        for from in some_squares().into_iter().step_by(3) {
+            for axis in 0..AXES {
+                for other in (0..AXES).filter(|&o| o != axis) {
+                    let c = Crossing::new(from, axis, other);
+                    for q in some_squares().into_iter().step_by(4) {
+                        let key = line_key(other, q);
+                        let expected = intersection(axis, line_key(axis, from), other, key)
+                            .map(|p| (along(axis, p), along(other, p)));
+                        assert_eq!(c.at(key), expected, "{from} {axis} {other} {q}");
                     }
                 }
             }

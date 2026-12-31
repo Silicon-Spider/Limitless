@@ -33,11 +33,12 @@
 //! to the enemy king, which is how a king is fenced in when the board has no
 //! edge.
 
-use crate::attacks::{CheckInfo, rose_path, rose_paths};
+use crate::attacks::{CheckInfo, ROSE_PATHS, rose_path};
 use crate::geometry::{Coord, STEP, Square, along, is_prime, line_key, square_on};
 use crate::graph::{Dir, Id, NONE};
-use crate::piece::{Color, Kind, Piece, RIDER_AXES, leapers_by_offset};
+use crate::piece::{Color, Kind, Piece, leapers_by_offset};
 use crate::position::{Class, MIN_CASTLING_DISTANCE, Move, MoveKind, Position};
+use crate::slides::Target;
 use crate::values::nominal;
 
 /// A generated move with the tactical merit the generator already knows about.
@@ -97,8 +98,12 @@ const HUYGEN_QUIET_REACH: Coord = 13;
 pub enum Breadth {
     /// Targets worth attacking or protecting only; for the bulk of the tree.
     Narrow,
-    /// Every piece is a target; for the root and the principal variation.
+    /// More targets and more squares near the start of each ray; for the
+    /// principal variation and nodes far from the leaves.
     Wide,
+    /// Every piece is a target. For the root, where a move that is not
+    /// generated is a move that is never played.
+    Root,
     /// Every legal move without exception. Only for boards where that is a
     /// finite number, that is, for tests on bounded boards.
     Complete,
@@ -108,17 +113,17 @@ impl Breadth {
     /// Rays with at most this much room are generated square by square, since
     /// picking candidates only pays on long rays.
     #[inline(always)]
-    fn full_ray(self) -> Coord {
+    pub(crate) fn full_ray(self) -> Coord {
         match self {
             Breadth::Narrow => 3,
-            Breadth::Wide => 7,
+            Breadth::Wide | Breadth::Root => 7,
             Breadth::Complete => 100_000,
         }
     }
 
     /// Steps from the slider that are generated on longer rays.
     #[inline(always)]
-    fn steps(self) -> Coord {
+    pub(crate) fn steps(self) -> Coord {
         if self == Breadth::Narrow { 1 } else { 3 }
     }
 }
@@ -131,7 +136,7 @@ impl Position {
     }
 
     #[inline(always)]
-    fn is_obstacle(&self, id: Id) -> bool {
+    pub(crate) fn is_obstacle(&self, id: Id) -> bool {
         self.node(id).piece.kind() == Kind::Obstacle
     }
 
@@ -388,24 +393,11 @@ impl Position {
         }
     }
 
-    /// Nearest piece at a prime distance, with the distance.
-    fn huygen_blocker(&self, id: Id, dir: Dir) -> Option<(Id, Coord)> {
-        let mut n = self.graph.next(id, dir);
-        while n != NONE {
-            let d = self.graph.steps(dir / 2, id, n);
-            if is_prime(d) {
-                return Some((n, d));
-            }
-            n = self.graph.next(n, dir);
-        }
-        None
-    }
-
     fn rose_moves(&self, id: Id, out: &mut MoveList, accept: impl Fn(Id) -> bool) {
         let from = self.node(id).at;
         let start = out.len();
-        for (heading, sense) in rose_paths() {
-            for to in rose_path(from, heading, sense) {
+        for path in 0..ROSE_PATHS {
+            for to in rose_path(from, path) {
                 if !self.rules.border.contains(to) {
                     break;
                 }
@@ -503,7 +495,7 @@ impl Position {
     pub fn generate_quiets(&self, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         self.pawn_quiets(breadth, out);
-        let targets = self.targets(us, breadth);
+        let targets = self.targets(breadth);
         for class in [Class::Leaper, Class::Royal] {
             for &id in self.list(us, class) {
                 let kind = self.kind(id);
@@ -608,78 +600,9 @@ impl Position {
         }
     }
 
-    /// Candidate squares for the sliding part of all pieces of the side to move.
-    fn slider_quiets(&self, breadth: Breadth, targets: &[Target], out: &mut MoveList) {
-        let us = self.turn();
-        let them = us.other();
-        for class in [Class::Slider, Class::Leaper, Class::Royal] {
-            for &id in self.list(us, class) {
-                let slides = self.kind(id).slides();
-                if slides == 0 {
-                    continue;
-                }
-                let start = out.len();
-                if class == Class::Royal {
-                    self.royal_slides(id, slides, breadth, out);
-                    continue;
-                }
-                self.short_steps(id, slides, breadth, out);
-                let price = nominal(self.kind(id));
-                for t in targets {
-                    if t.id == id {
-                        continue;
-                    }
-                    let merit = t.merit(price);
-                    // Attacking something that is protected and cheaper than
-                    // the attacker achieves nothing.
-                    if merit > 0 || breadth != Breadth::Narrow {
-                        self.squares_seeing(id, slides, t.id, merit, start, out);
-                    }
-                }
-                for &royal in self.royals(them) {
-                    self.fence_squares(id, slides, royal, breadth, start, out);
-                }
-            }
-        }
-    }
-
-    /// Pieces that the side to move may want to attack or protect.
-    fn targets(&self, us: Color, breadth: Breadth) -> Vec<Target> {
-        let them = us.other();
-        let mut list = Vec::with_capacity(32);
-        if breadth == Breadth::Complete {
-            return list; // everything is generated already
-        }
-        for id in self.pieces(them) {
-            let kind = self.kind(id);
-            list.push(Target {
-                id,
-                value: if kind.is_royal() {
-                    CHECK_MERIT
-                } else {
-                    nominal(kind)
-                },
-                // A royal is worth attacking whether protected or not.
-                loose: kind.is_royal() || !self.is_piece_attacked(id, them),
-            });
-        }
-        for id in self.pieces(us) {
-            let kind = self.kind(id);
-            let attacked = !kind.is_royal() && self.is_piece_attacked(id, them);
-            if attacked || breadth == Breadth::Wide {
-                list.push(Target {
-                    id,
-                    value: if attacked { nominal(kind) / 4 } else { 0 },
-                    loose: true,
-                });
-            }
-        }
-        list
-    }
-
     /// Free range of a slider along an axis as an open interval of `t`.
     #[inline(always)]
-    fn free_range(&self, id: Id, axis: usize) -> (Coord, Coord) {
+    pub(crate) fn free_range(&self, id: Id, axis: usize) -> (Coord, Coord) {
         let node = self.node(id);
         let (up, down) = (node.link[2 * axis], node.link[2 * axis + 1]);
         let hi = if up == NONE {
@@ -714,7 +637,7 @@ impl Position {
     /// Empty squares a slider can cross in a direction before it meets a piece
     /// or the border.
     #[inline(always)]
-    fn room(&self, id: Id, dir: Dir) -> Coord {
+    pub(crate) fn room(&self, id: Id, dir: Dir) -> Coord {
         let node = self.node(id);
         let n = node.link[dir];
         let free = if n == NONE {
@@ -736,38 +659,12 @@ impl Position {
             .min(to_edge(sign * dy, node.at.y, border.bottom, border.top))
     }
 
-    /// All squares of short rays; on long ones the first few squares and the one
-    /// in front of the next piece. Also captures of obstacles.
-    #[inline(always)]
-    fn short_steps(&self, id: Id, slides: u8, breadth: Breadth, out: &mut MoveList) {
-        let node = self.node(id);
-        for dir in slide_dirs(slides) {
-            let axis = dir / 2;
-            let sign = 1 - 2 * (dir as Coord & 1);
-            let (key, t) = (line_key(axis, node.at), along(axis, node.at));
-            let room = self.room(id, dir);
-            let step = |d: Coord| Move::new(id, square_on(axis, key, t + sign * d), NONE);
-            let n = node.link[dir];
-            if room <= breadth.full_ray() {
-                out.extend((1..=room).map(step));
-            } else {
-                out.extend((1..=breadth.steps()).map(step));
-                if n != NONE {
-                    out.push(step(room));
-                }
-            }
-            if n != NONE && self.is_obstacle(n) {
-                out.push(Move::new(id, self.node(n).at, n));
-            }
-        }
-    }
-
     /// Slides of a royal: the first few unattacked squares in each direction.
     ///
     /// Each enemy piece spoils only a bounded number of squares of a ray, unless
     /// it attacks along that very ray, so looking a bounded distance ahead
     /// finds a safe square whenever there is one.
-    fn royal_slides(&self, id: Id, slides: u8, breadth: Breadth, out: &mut MoveList) {
+    pub(crate) fn royal_slides(&self, id: Id, slides: u8, breadth: Breadth, out: &mut MoveList) {
         let us = self.turn();
         let them = us.other();
         let node = self.node(id);
@@ -795,46 +692,6 @@ impl Position {
             }
             if n != NONE && self.is_obstacle(n) {
                 out.push(Move::new(id, self.node(n).at, n));
-            }
-        }
-    }
-
-    /// Squares from which slider `id` would have a clear view of `target` along
-    /// a line it is not already sharing with it.
-    #[inline(always)]
-    fn squares_seeing(
-        &self,
-        id: Id,
-        slides: u8,
-        target: Id,
-        merit: i32,
-        start: usize,
-        out: &mut MoveList,
-    ) {
-        let from = self.node(id).at;
-        let t_at = self.node(target).at;
-        for move_axis in axes_of(slides) {
-            let (lo, hi) = self.free_range(id, move_axis);
-            for view_axis in axes_of(slides) {
-                if view_axis == move_axis {
-                    continue;
-                }
-                let key = line_key(view_axis, t_at);
-                let Some(p) = Self::crossing(from, move_axis, view_axis, key) else {
-                    continue;
-                };
-                let t = along(move_axis, p);
-                if t <= lo || t >= hi || p == from || p == t_at {
-                    continue;
-                }
-                // Seen from the target, is p nearer than the next piece? (The
-                // slider itself cannot be that piece: it would have to stand on
-                // the line already, and then p would be its own square.)
-                let (tlo, thi) = self.free_range(target, view_axis);
-                let v = along(view_axis, p);
-                if tlo < v && v < thi {
-                    self.push_unique(id, p, merit, start, out);
-                }
             }
         }
     }
@@ -874,44 +731,6 @@ impl Position {
         false
     }
 
-    /// Squares that control a line next to an enemy royal without giving check.
-    #[inline(always)]
-    fn fence_squares(
-        &self,
-        id: Id,
-        slides: u8,
-        royal: Id,
-        breadth: Breadth,
-        start: usize,
-        out: &mut MoveList,
-    ) {
-        if slides & RIDER_AXES != 0 {
-            return;
-        }
-        let from = self.node(id).at;
-        let r = self.node(royal).at;
-        let reach = if breadth == Breadth::Narrow { 1 } else { 2 };
-        for move_axis in axes_of(slides) {
-            let (lo, hi) = self.free_range(id, move_axis);
-            for fence_axis in axes_of(slides) {
-                if fence_axis == move_axis {
-                    continue;
-                }
-                let key = line_key(fence_axis, r);
-                for offset in 1..=reach {
-                    for k in [key - offset, key + offset] {
-                        if let Some(p) = Self::crossing(from, move_axis, fence_axis, k) {
-                            let t = along(move_axis, p);
-                            if t > lo && t < hi && p != from {
-                                self.push_unique(id, p, 0, start, out);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // -- check evasions ------------------------------------------------------------------
 
     /// All moves that might answer a check. Complete: if none of them is legal,
@@ -942,8 +761,8 @@ impl Position {
             match c.piece.kind() {
                 Kind::Rose => {
                     // Any stop on the way can be occupied.
-                    for (heading, sense) in rose_paths() {
-                        let path: Vec<Square> = rose_path(c.at, heading, sense)
+                    for path in 0..ROSE_PATHS {
+                        let path: Vec<Square> = rose_path(c.at, path)
                             .take_while(|&s| s != royal.at)
                             .collect();
                         if path.len() < 7 {
@@ -1161,39 +980,15 @@ impl Position {
     }
 }
 
-/// A piece worth attacking or protecting.
-struct Target {
-    id: Id,
-    value: i32,
-    /// Not protected (enemy) or in need of protection (own).
-    loose: bool,
-}
-
-impl Target {
-    /// What attacking (or protecting) the piece achieves for an attacker of a
-    /// given price.
-    #[inline(always)]
-    fn merit(&self, price: i32) -> i32 {
-        if self.loose {
-            self.value
-        } else {
-            (self.value - price).max(0)
-        }
-    }
-}
-
-/// Merit of a move that gives check.
-const CHECK_MERIT: i32 = 300;
-
 /// Directions belonging to a set of axes.
 #[inline(always)]
-fn slide_dirs(slides: u8) -> impl Iterator<Item = Dir> {
+pub(crate) fn slide_dirs(slides: u8) -> impl Iterator<Item = Dir> {
     axes_of(slides).flat_map(|a| [2 * a, 2 * a + 1])
 }
 
 /// Axes contained in a bit mask.
 #[inline(always)]
-fn axes_of(mut mask: u8) -> impl Iterator<Item = usize> {
+pub(crate) fn axes_of(mut mask: u8) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         (mask != 0).then(|| {
             let axis = mask.trailing_zeros() as usize;
