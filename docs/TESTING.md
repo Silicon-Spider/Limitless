@@ -102,12 +102,14 @@ A table with the results of each variant follows.
 
 ```
 $ lab plan --bounds 0,10
-true nElo   chance to pass   games
-      -5.0            0.3%    3535
-      +0.0            5.0%    6398
-      +5.0           50.0%   10465
-     +10.0           95.0%    6398
-     +20.0          100.0%    2369
+Hours are for 4 games at a time of 12 seconds each.
+
+true nElo   chance to pass   games    hours
+      -5.0            0.3%    3535      2.9
+      +0.0            5.0%    6398      5.3
+      +5.0           50.0%   10465      8.7
+     +10.0           95.0%    6398      5.3
+     +20.0          100.0%    2369      2.0
 ```
 
 | Situation | Bounds | Games at a bound |
@@ -171,8 +173,9 @@ interruption. With node or depth limits a match or SPRT never
 uses an opening twice, since that would only repeat the same games; such a run ends
 when the book is used up.
 
-`books/standard.txt` contains 1,000 openings for each variant. A book that has been
-used in tests must not be changed; make a new one instead:
+`books/standard.txt` contains 1,000 openings for each variant. (`books/first.txt`, with
+100 openings for each of 16 variants, belongs to the first tests in the ledger.) A book
+that has been used in tests must not be changed; make a new one instead:
 
 ```bash
 ./target/release/lab book --out books/new.txt --variants all --per-variant 1000 --seed 7

@@ -193,8 +193,9 @@ Several threads can search together, sharing the transposition table.
 
 **Time.** Games are long; 100 moves a side is ordinary. The planned time per move is
 extended when the best move changes or the score drops, and cut short when the
-decision is easy. An engine that has used up its clock can live off the increment
-for as long as it takes.
+decision is easy. Since every iteration takes about as long as all before it, no new
+one is begun after a little more than half of that time. An engine that has used up
+its clock can live off the increment for as long as it takes.
 
 ## Rules
 
