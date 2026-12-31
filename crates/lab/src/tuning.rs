@@ -25,7 +25,7 @@ use crate::game::Pair;
 use crate::json::{Json, object};
 use crate::openings::Schedule;
 use crate::pool::{Next, Pool, Task, catch_interrupts, was_interrupted};
-use crate::run::{Common, MachineLock, engine_options};
+use crate::run::{Common, MachineLock, default_seed, engine_options};
 use crate::stats::{NELO_SCALE, Z95, normal_cdf};
 use limitless::rng::Rng;
 use std::collections::HashMap;
@@ -152,12 +152,13 @@ fn claim_folder(out: &Path, manifest: &Json, resume: bool) -> Result<(), String>
 
 /// `settings` are those options of the method that determine what is played.
 fn prepare(mut args: Args, kind: &str, settings: Json) -> Result<Setup, String> {
-    let common = Common::parse(&mut args, "2+0.02")?;
     let engine = args.text("engine").unwrap_or_else(|| "worktree".into());
     let pattern = args.text("params").unwrap_or_else(|| "search.*".into());
     let options = engine_options(args.all("option"))?;
     let (resume, force) = (args.flag("resume"), args.flag("force"));
     let out = args.text("out");
+    let seed = default_seed(out.as_deref(), resume)?;
+    let common = Common::parse(&mut args, "2+0.02", seed)?;
     args.finish()?;
     if resume && out.is_none() {
         return Err("--resume needs --out, the folder of the run to be continued".into());

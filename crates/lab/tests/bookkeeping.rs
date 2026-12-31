@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::{CHESS, LAB, Room, chess_book, list, text, uint};
+use common::{CHESS, LAB, Room, chess_book, list, text, uint, wait_until};
 use std::fs;
 use std::time::Duration;
 
@@ -740,14 +740,14 @@ fn tests_of_nothing_are_refused() {
     run("a", "copy", "--base-tc nodes=50", "odds").expect(0, &[]);
     // Another binary that searches the same tree.
     room.engine("b", &["bench:Chess=10,Core=20", "seed:1"]);
-    run("b", "a", "", "no").expect(4, &["exactly the same tree (bench 30)"]);
+    run("b", "a", "", "no").expect(4, &["the same tree to depth 6 (bench 30)"]);
     run("b", "a", "--allow-equal", "equal").expect(0, &["Match complete."]);
     // One that differs only in some variants, and one without a benchmark.
     room.engine("c", &["bench:Chess=10,Core=21"]);
-    run("c", "a", "", "core").expect(0, &["The change affects only: Core"]);
+    run("c", "a", "", "core").expect(0, &["the change affects only: Core"]);
     // It may also know other variants.
     room.engine("e", &["bench:Chess=10,New=5,Core=21"]);
-    run("e", "a", "", "more").expect(0, &["The change affects only: New, Core\n"]);
+    run("e", "a", "", "more").expect(0, &["the change affects only: New, Core\n"]);
     room.engine("d", &[]);
     run("d", "a", "", "unknown").expect(0, &["Match complete."]);
     assert!(!room.path("no").exists());
@@ -924,4 +924,43 @@ fn mistakes_in_the_command_are_reported_before_anything_happens() {
     }
     assert!(room.lab("--help").text.contains("Exit codes"));
     assert!(LAB.ends_with("lab"));
+}
+
+/// Whoever plays a test again wants a second opinion, not the same games.
+#[test]
+fn every_run_gets_openings_of_its_own() {
+    let room = Room::new("seeds");
+    room.engine("a", &["random"]);
+    room.engine("b", &["random", "seed:1"]);
+    let run = format!("match --new a --base b {CHESS} --max-games 4");
+    let words = |out: &'static str| {
+        let mut w: Vec<&str> = run.split_whitespace().collect();
+        w.extend(["--out", out]);
+        w
+    };
+    let seed = |out: &str| -> u64 {
+        let text = room.read(&format!("{out}/manifest.json"));
+        let manifest = common::json::Json::parse(&text).unwrap();
+        manifest.get("seed").and_then(|s| s.as_u64()).unwrap()
+    };
+    room.lab_as_it_is(&words("one")).expect(0, &["Games  4"]);
+    wait_until("the clock to go on", || {
+        let _ = room.lab_as_it_is(&words("two"));
+        let other = seed("two") != seed("one");
+        if !other {
+            fs::remove_dir_all(room.path("two")).unwrap();
+        }
+        other
+    });
+    // A run that is continued keeps its seed.
+    let mut more = words("one");
+    let games = more.iter().position(|w| *w == "--max-games").unwrap();
+    more[games + 1] = "8";
+    more.push("--resume");
+    room.lab_as_it_is(&more)
+        .expect(0, &["Resuming after 2 pairs", "Games  8"]);
+    // Parts have to agree, so they cannot each choose their own.
+    let mut part = words("part");
+    part.extend(["--shard", "1/2"]);
+    room.lab_as_it_is(&part).expect(4, &["needs --seed"]);
 }

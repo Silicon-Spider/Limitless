@@ -22,7 +22,7 @@ use crate::game::{Adjudication, GameConfig, Pair, TimeControl};
 use crate::json::{Json, object};
 use crate::openings::{Book, Schedule, variant_set};
 use crate::pool::{Next, Pool, Task, catch_interrupts};
-use crate::stats::{Model, Sprt};
+use crate::stats::{Model, PAIR_VARIANCE, Sprt};
 use crate::tally::{Count, Judgement, Tally};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_BOOK: &str = "books/standard.txt";
 /// Benchmark depth for telling engines apart. Deep enough to reach most of the
 /// search, quick enough not to be in the way.
-const SIGNATURE_DEPTH: u32 = 5;
+const SIGNATURE_DEPTH: u32 = 6;
 
 pub const SPRT_FLAGS: &[&str] = &[
     "pin",
@@ -51,12 +51,29 @@ pub struct Common {
     pub book_path: String,
     pub variants: Vec<&'static limitless::variants::Variant>,
     pub seed: u64,
+    /// Whether somebody has asked for this seed.
+    pub seed_given: bool,
     pub workers: usize,
     pub pin: bool,
 }
 
+/// The seed for a run that nobody has given one: another one every time, because
+/// a repetition with the same openings, or even the same games, is no second
+/// opinion. A run that is continued keeps its seed.
+pub fn default_seed(out: Option<&str>, resume: bool) -> Result<u64, String> {
+    let manifest = out.map(|dir| Path::new(dir).join("manifest.json"));
+    match manifest.filter(|path| resume && path.exists()) {
+        Some(path) => read_json(&path)?
+            .get("seed")
+            .and_then(Json::as_u64)
+            .ok_or_else(|| format!("{} has no seed", path.display())),
+        None => Ok(clock::now()),
+    }
+}
+
 impl Common {
-    pub fn parse(args: &mut Args, default_control: &str) -> Result<Common, String> {
+    /// `seed` is used unless the arguments name one.
+    pub fn parse(args: &mut Args, default_control: &str, seed: u64) -> Result<Common, String> {
         let control = args.text("tc").unwrap_or_else(|| default_control.into());
         let control = TimeControl::parse(&control)?;
         let base_control = match args.text("base-tc") {
@@ -72,7 +89,8 @@ impl Common {
                 ..Adjudication::default()
             }
         };
-        let seed = args.or("seed", 1)?;
+        let given: Option<u64> = args.get("seed")?;
+        let seed = given.unwrap_or(seed);
         // Larger numbers would be rounded in the manifest, and nobody could repeat
         // the run.
         if seed > 1 << 53 {
@@ -101,6 +119,7 @@ impl Common {
             book_path,
             variants,
             seed,
+            seed_given: given.is_some(),
             workers: args.or("concurrency", cores)?.max(1),
             pin: args.flag("pin"),
         })
@@ -411,7 +430,10 @@ fn cpu_name() -> String {
 
 /// `lab sprt` and `lab match`.
 pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
-    let mut common = Common::parse(&mut args, "4+0.04")?;
+    let resume = args.flag("resume");
+    let out = args.text("out");
+    let seed = default_seed(out.as_deref(), resume)?;
+    let mut common = Common::parse(&mut args, "4+0.04", seed)?;
     let test = if sequential {
         let bounds = args.text("bounds").unwrap_or_else(|| "0,10".into());
         let (e0, e1) = bounds
@@ -441,7 +463,6 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
         args.flag("allow-equal"),
         args.flag("force"),
     );
-    let resume = args.flag("resume");
     let base_spec = args.required("base")?;
     let new_spec = args.text("new").unwrap_or_else(|| "worktree".into());
     let shared = engine_options(args.all("option"))?;
@@ -460,9 +481,11 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
     if part && max_games.is_none() {
         return Err("a part of a test needs --max-games; `lab merge` finds the verdict".into());
     }
+    if part && !common.seed_given && !resume {
+        return Err("a part of a test needs --seed, the same for all parts".into());
+    }
     let own_test = test.filter(|_| !part);
     let name = args.text("name").unwrap_or_else(|| "test".into());
-    let out = args.text("out");
     let ledger = args.text("ledger");
     args.finish()?;
     if resume && out.is_none() {
@@ -506,8 +529,9 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
     if let ([Some(a), Some(b)], true, false) = (&signatures, same_setup, self_test || allow_equal) {
         if a.total == b.total {
             return Err(format!(
-                "both engines search exactly the same tree (bench {}); there is nothing to test.\n\
-                 For a pure speedup compare the speed instead, or use --allow-equal",
+                "both engines search the same tree to depth {SIGNATURE_DEPTH} (bench {}), so there is probably nothing \
+                 to test.\nFor a pure speedup compare the speed instead. If the change is about time \
+                 management\nor about greater depths, use --allow-equal",
                 a.total
             ));
         }
@@ -519,7 +543,10 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
             .map(|(code, _)| code.as_str())
             .collect();
         if changed.len() < a.variants.len() {
-            println!("The change affects only: {}", changed.join(", "));
+            println!(
+                "To depth {SIGNATURE_DEPTH} the change affects only: {}",
+                changed.join(", ")
+            );
         }
     }
     let mut scale = 1.0;
@@ -689,9 +716,17 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
             t.elo1,
             t.alpha,
             t.beta,
-            // A pair's average score varies by about 0.045 in typical matches.
-            t.expected_games(t.elo0, 0.045),
-            t.expected_games(0.5 * (t.elo0 + t.elo1), 0.045)
+            t.expected_games(t.elo0, PAIR_VARIANCE),
+            t.expected_games(0.5 * (t.elo0 + t.elo1), PAIR_VARIANCE)
+        );
+    }
+    let distinct = schedule.distinct_pairs();
+    let likely = test.map_or(0.0, |t| t.expected_games(t.elo0, PAIR_VARIANCE) / 2.0);
+    let planned = max_games.map_or(likely as u64, |g| g / 2);
+    if timed && planned > distinct {
+        println!(
+            "Openings repeat after {distinct} pairs, and the later ones tell less than the test \n\
+             assumes. Consider a larger book."
         );
     }
     if budget > supply {
@@ -780,11 +815,11 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
         count.judgement()
     };
     println!("\n{}", tally.report(own_test.as_ref()));
-    println!("{}", judgement.explain());
+    println!("{}", judgement.explain(own_test.as_ref()));
     save_result(&dir, tally, own_test.as_ref(), &judgement)?;
     if judgement == Judgement::Interrupted {
         println!("Add this to the command: --resume --out {}", dir.display());
-    } else if part {
+    } else if part && judgement == Judgement::Complete {
         println!("Combine it with the other parts by `lab merge`.");
     }
     if let Some(path) = ledger.filter(|_| judgement != Judgement::Interrupted) {
@@ -819,7 +854,7 @@ fn save_result(
     }
     let error = |e: std::io::Error| format!("cannot write the result: {e}");
     std::fs::write(dir.join("result.json"), result.pretty()).map_err(error)?;
-    let report = format!("{}\n{}\n", tally.report(test), judgement.explain());
+    let report = format!("{}\n{}\n", tally.report(test), judgement.explain(test));
     std::fs::write(dir.join("report.txt"), report).map_err(error)
 }
 
@@ -952,7 +987,11 @@ pub fn merge(mut args: Args) -> Result<i32, String> {
     if let (Some(why), false) = (defect, matches!(judgement, Judgement::Void(_))) {
         judgement = Judgement::Void(why);
     }
-    println!("\n{}\n{}", tally.report(test.as_ref()), judgement.explain());
+    println!(
+        "\n{}\n{}",
+        tally.report(test.as_ref()),
+        judgement.explain(test.as_ref())
+    );
     // Together they are the whole run, which can be continued as such.
     if let Json::Obj(fields) = &mut manifest {
         let whole = Shard::WHOLE.to_json();
@@ -1108,14 +1147,20 @@ mod tests {
 
     #[test]
     fn a_log_is_mended_before_it_is_continued() {
-        let path = std::env::temp_dir().join(format!("lab-log-{}.jsonl", std::process::id()));
         let line = format!("{PAIR}\n");
-        for (before, after, count) in [
+        for (n, (before, after, count)) in [
             (String::new(), String::new(), 0),
             (format!("{line}{line}"), format!("{line}{line}"), 2),
             (format!("{line}{PAIR}"), format!("{line}{line}"), 2),
             (format!("{line}{}", &PAIR[..40]), line.clone(), 1),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // A new file every time: the reservation can outlast the one who made it
+            // by a moment, if another test starts a process just then.
+            let name = format!("lab-log-{}-{n}.jsonl", std::process::id());
+            let path = std::env::temp_dir().join(name);
             std::fs::write(&path, before).unwrap();
             let (mut log, pairs) = open_log(&path).unwrap();
             assert_eq!(pairs.len(), count);
@@ -1124,8 +1169,8 @@ mod tests {
             drop(log);
             let text = std::fs::read_to_string(&path).unwrap();
             assert_eq!(text, format!("{after}{line}"));
+            std::fs::remove_file(&path).unwrap();
         }
-        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

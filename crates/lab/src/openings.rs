@@ -246,6 +246,12 @@ mod tests {
         assert!((0..40).all(|i| s.pair(i) == again.pair(i)));
         let other = Schedule::new(&book, &set, 43).unwrap();
         assert!((0..40).any(|i| s.pair(i) != other.pair(i)));
+        // It gives other openings, not only another order of the variants.
+        let openings = |seed| {
+            let s = Schedule::new(&book, &set[..1], seed).unwrap();
+            [0, 1, 2].map(|i| s.pair(i).0)
+        };
+        assert!((1..9).any(|seed| openings(seed) != openings(0)));
     }
 
     #[test]

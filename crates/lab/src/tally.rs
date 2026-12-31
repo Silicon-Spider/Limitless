@@ -46,6 +46,21 @@ pub struct Effort {
     pub ms: u64,
 }
 
+/// An estimate with its margin. If one end of the interval is out of reach, as
+/// after a few games that were all won, only the other one means anything.
+fn estimate((low, mid, high): (f64, f64, f64)) -> String {
+    const OUT_OF_REACH: f64 = 3000.0;
+    if low < -OUT_OF_REACH && high > OUT_OF_REACH || low == high {
+        format!("{:>7}", "?")
+    } else if high > OUT_OF_REACH {
+        format!("{:>7} {low:+.1}", "above")
+    } else if low < -OUT_OF_REACH {
+        format!("{:>7} {high:+.1}", "below")
+    } else {
+        format!("{mid:>+7.1} ± {:<6.1}", (high - low) / 2.0)
+    }
+}
+
 /// What the engines are called in reports.
 const NAMES: [&str; 2] = ["new", "base"];
 
@@ -286,18 +301,16 @@ impl Tally {
                 "variant", "games", "draws", "White", "Elo (95%)"
             );
             for (v, s) in &self.variants {
-                let (e, error) = half(s.penta.elo());
                 let _ = writeln!(
                     w,
-                    "{v:<20} {:>6} {:>6.0}% {:>6.0}%  {e:>+7.1} ± {error:<6.1}",
+                    "{v:<20} {:>6} {:>6.0}% {:>6.0}%  {}",
                     s.games(),
                     s.share(s.wdl[1]),
-                    s.share(s.white_wins)
+                    s.share(s.white_wins),
+                    estimate(s.penta.elo())
                 );
             }
-            if let Some(note) = self.heterogeneity() {
-                let _ = writeln!(w, "{note}");
-            }
+            let _ = writeln!(w, "{}", self.heterogeneity());
         }
         out
     }
@@ -305,32 +318,48 @@ impl Tally {
     /// Tests whether the variants differ by more than chance. With a dozen
     /// variants, one of them nearly always looks bad; this keeps people from
     /// reading meaning into it.
-    pub fn heterogeneity(&self) -> Option<String> {
-        let (mean, _) = self.total.penta.mean_var();
-        let (mut chi2, mut n) = (0.0, 0);
-        for s in self.variants.values() {
-            let pairs = s.penta.pairs() as f64;
-            let (m, var) = s.penta.mean_var();
-            if pairs < 20.0 || var <= 0.0 {
-                return None;
-            }
-            chi2 += (m - mean) * (m - mean) / (var / pairs);
-            n += 1;
+    pub fn heterogeneity(&self) -> String {
+        /// Pairs per variant below which nothing is said.
+        const ENOUGH: f64 = 20.0;
+        /// The average variance counts like that of so many pairs.
+        const PRIOR: f64 = 10.0;
+        let sample: Vec<(f64, f64, f64)> = self
+            .variants
+            .values()
+            .map(|s| {
+                let (mean, var) = s.penta.mean_var();
+                (s.penta.pairs() as f64, mean, var)
+            })
+            .collect();
+        let total: f64 = sample.iter().map(|s| s.0).sum();
+        let pooled = sample.iter().map(|(n, _, var)| n * var).sum::<f64>() / total;
+        if sample.len() < 3 || sample.iter().any(|s| s.0 < ENOUGH) || pooled <= 0.0 {
+            return "Too few pairs to tell whether the variants differ.".into();
         }
-        if n < 3 {
-            return None;
-        }
+        // With few pairs the variance of a single variant is uncertain, and one
+        // that happens to be small would make its deviation look important. So
+        // it is drawn towards the average.
+        let weighted: Vec<(f64, f64)> = sample
+            .iter()
+            .map(|(n, mean, var)| {
+                let var = (n * var + PRIOR * pooled) / (n + PRIOR);
+                (n / var, *mean)
+            })
+            .collect();
+        let weight: f64 = weighted.iter().map(|w| w.0).sum();
+        let common = weighted.iter().map(|(w, m)| w * m).sum::<f64>() / weight;
+        let chi2: f64 = weighted.iter().map(|(w, m)| w * (m - common).powi(2)).sum();
         // Wilson-Hilferty: the cube root of a chi-squared variable is nearly
         // normal.
-        let k = (n - 1) as f64;
+        let k = (sample.len() - 1) as f64;
         let z = ((chi2 / k).cbrt() - (1.0 - 2.0 / (9.0 * k))) / (2.0 / (9.0 * k)).sqrt();
-        Some(if z > Z95 {
+        if z > Z95 {
             format!(
                 "Variants differ more than chance explains (z = {z:.1}); look into the outliers with a run of their own."
             )
         } else {
             format!("Differences between variants are within chance (z = {z:.1}).")
-        })
+        }
     }
 
     pub fn to_json(&self, sprt: Option<&Sprt>) -> Json {
@@ -500,8 +529,17 @@ impl Judgement {
         }
     }
 
-    pub fn explain(&self) -> String {
+    /// The verdict in words. What it means depends on the test: some only ask
+    /// whether a change does no harm.
+    pub fn explain(&self, sprt: Option<&Sprt>) -> String {
+        let harmless = sprt.is_some_and(|t| t.elo1 <= 0.0);
         match self {
+            Judgement::Pass if harmless => {
+                "PASS: the change does no harm within the bounds of the test.".into()
+            }
+            Judgement::Fail if harmless => {
+                "FAIL: the change makes the engine weaker, as far as this test can tell.".into()
+            }
             Judgement::Pass => {
                 "PASS: the change is an improvement within the bounds of the test.\n\
                  (The Elo estimate of a test that stopped early is biased upwards.)"
@@ -512,7 +550,8 @@ impl Judgement {
             }
             Judgement::Inconclusive => {
                 "INCONCLUSIVE: the games ran out. This is not a pass. Continue the same run\n\
-                 with a larger --max-games, or accept that the effect is small."
+                 with a larger --max-games (if all openings have been used, a new run with a\n\
+                 larger book), or accept that the effect is small."
                     .into()
             }
             Judgement::Void(why) => format!(
@@ -637,6 +676,24 @@ mod tests {
         );
     }
 
+    /// An engine that is too slow in one variant only would get away with it if
+    /// just the total counted.
+    #[test]
+    fn time_losses_are_judged_by_variant_too() {
+        let mut t = Tally::default();
+        for i in 0..1000 {
+            t.add(&pair(i, "Core", [1, 1], None));
+        }
+        for i in 0..100 {
+            let late = (i < 6).then_some(FaultKind::TimeLoss);
+            t.add(&pair(1000 + i, "Palace", [2, 2], late));
+        }
+        assert_eq!(t.defect(), None);
+        t.add(&pair(1100, "Palace", [2, 2], Some(FaultKind::TimeLoss)));
+        let why = "7 time losses in 202 games of Palace (new 0, base 7)";
+        assert_eq!(t.defect().as_deref(), Some(why));
+    }
+
     /// The test must end where it would have ended had the pairs been played one
     /// after the other.
     #[test]
@@ -747,6 +804,72 @@ mod tests {
         }
     }
 
+    /// Equal variants must not be called different more often than announced,
+    /// whether they are drawish or not, also with few pairs.
+    #[test]
+    fn alarms_about_variants_are_rarely_false() {
+        let mut rng = limitless::rng::Rng::new(21);
+        const NAMES: [&str; 12] = [
+            "Core",
+            "Chess",
+            "Space",
+            "Palace",
+            "CoaIP",
+            "Omega",
+            "Classical",
+            "Pawndard",
+            "Standarch",
+            "Obstocean",
+            "Abundance",
+            "Knightline",
+        ];
+        for pairs in [20, 40, 120] {
+            let alarms = (0..1500)
+                .filter(|_| {
+                    let mut t = Tally::default();
+                    for (i, &name) in NAMES.iter().enumerate() {
+                        let mut penta = Penta::default();
+                        // Every third variant splits most pairs.
+                        let middle = if i % 3 == 0 { 0.8 } else { 0.3 };
+                        for _ in 0..pairs {
+                            let k = match rng.unit() {
+                                u if u < middle => 2,
+                                _ => [0, 1, 3, 4][rng.below(4) as usize],
+                            };
+                            penta.add_pair(k);
+                        }
+                        let score = Score {
+                            penta,
+                            ..Score::default()
+                        };
+                        t.variants.insert(name, score);
+                    }
+                    t.heterogeneity().contains("more than chance")
+                })
+                .count();
+            assert!(alarms < 75, "{alarms} of 1500 with {pairs} pairs");
+        }
+    }
+
+    #[test]
+    fn estimates_make_sense_after_few_games() {
+        let show = |counts| estimate(Penta(counts).elo());
+        assert_eq!(show([0, 0, 0, 0, 5]).trim(), "?");
+        assert!(show([0, 0, 1, 0, 4]).trim().starts_with("above +"));
+        assert!(show([4, 0, 1, 0, 0]).trim().starts_with("below -"));
+        assert!(show([10, 20, 40, 25, 12]).contains("±"));
+        assert_eq!(show([0; 5]).trim(), "?");
+    }
+
+    #[test]
+    fn a_harmless_change_is_not_called_an_improvement() {
+        let test = |a, b| Sprt::new(Model::Normalized, a, b, 0.05, 0.05).unwrap();
+        let (gain, harmless) = (test(0.0, 10.0), test(-10.0, 0.0));
+        assert!(Judgement::Pass.explain(Some(&gain)).contains("improvement"));
+        assert!(Judgement::Pass.explain(Some(&harmless)).contains("no harm"));
+        assert!(Judgement::Fail.explain(Some(&harmless)).contains("weaker"));
+    }
+
     #[test]
     fn chance_differences_between_variants_are_called_that() {
         let mut rng = limitless::rng::Rng::new(3);
@@ -761,7 +884,7 @@ mod tests {
             }
             skewed.add(&pair(i, v, points, None));
         }
-        assert!(even.heterogeneity().unwrap().contains("within chance"));
-        assert!(skewed.heterogeneity().unwrap().contains("more than chance"));
+        assert!(even.heterogeneity().contains("within chance"));
+        assert!(skewed.heterogeneity().contains("more than chance"));
     }
 }

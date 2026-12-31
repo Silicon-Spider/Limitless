@@ -139,6 +139,22 @@ impl Room {
         self.run(preparation, words, false)
     }
 
+    /// Without the seed that is added otherwise.
+    pub fn lab_as_it_is(&self, words: &[&str]) -> Outcome {
+        self.start(":", words, false)
+    }
+
+    /// Runs are to be compared with each other here, so they all get the same
+    /// seed unless a test chooses one.
+    fn with_seed<'a>(words: &[&'a str]) -> Vec<&'a str> {
+        let mut words = words.to_vec();
+        let plays = matches!(words.first(), Some(&"sprt" | &"match"));
+        if plays && !words.contains(&"--seed") && !words.contains(&"--resume") {
+            words.extend(["--seed", "1"]);
+        }
+        words
+    }
+
     /// Runs the program like a shell with job control does, as a process group of
     /// its own. The terminal sends the signal of Ctrl-C to all processes of such a
     /// group.
@@ -148,6 +164,10 @@ impl Room {
     }
 
     fn run(&self, preparation: &str, words: &[&str], own_group: bool) -> Outcome {
+        self.start(preparation, &Self::with_seed(words), own_group)
+    }
+
+    fn start(&self, preparation: &str, words: &[&str], own_group: bool) -> Outcome {
         let n = self.runs.fetch_add(1, Ordering::Relaxed);
         let output = self.path(&format!("output-{n}.txt"));
         let file = File::create(&output).unwrap();

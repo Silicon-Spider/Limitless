@@ -139,8 +139,11 @@ fn reserve(target: &Path) -> Result<File, String> {
         .truncate(false)
         .open(&path)
         .map_err(error)?;
-    while !claim(&file) {
-        std::thread::sleep(Duration::from_millis(50));
+    if !claim(&file) {
+        eprintln!("waiting for another build to finish...");
+        while !claim(&file) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     Ok(file)
 }
