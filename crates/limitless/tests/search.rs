@@ -121,11 +121,32 @@ fn node_limits_are_exact() {
         let v = engine().search(&pos, &nodes(n), |_| {});
         assert!(v.best.is_some(), "a legal move even after {n} nodes");
         assert!(
-            v.report.nodes <= n + 1,
+            (n..=n + 1).contains(&v.report.nodes),
             "{} nodes instead of {n}",
             v.report.nodes
         );
     }
+}
+
+/// Reaching a limit must not leave anything behind that ends the next search.
+#[test]
+fn an_engine_can_be_used_again_after_a_limited_search() {
+    let pos = Position::new(&variants::find("Classical").unwrap().setup()).unwrap();
+    let mut e = Engine::new(Options {
+        hash_mb: 4,
+        ..Options::default()
+    });
+    for limits in [nodes(3000), nodes(3000), depth(4)] {
+        let v = e.search(&pos, &limits, |_| {});
+        assert!(v.report.depth >= 3, "only depth {}", v.report.depth);
+    }
+    // A request to stop, on the other hand, holds until it is taken back.
+    e.stop_flag()
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(e.search(&pos, &nodes(3000), |_| {}).report.depth, 0);
+    e.stop_flag()
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    assert!(e.search(&pos, &nodes(3000), |_| {}).report.depth >= 3);
 }
 
 /// Moving the whole game elsewhere must not change what the engine plays, no

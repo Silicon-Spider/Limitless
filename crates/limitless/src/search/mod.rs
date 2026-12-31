@@ -361,7 +361,11 @@ impl Worker {
 /// What the threads of one search have in common.
 struct Shared<'a> {
     table: &'a Table,
-    stop: &'a AtomicBool,
+    /// Set from outside to end the search.
+    interrupt: &'a AtomicBool,
+    /// Set by the search itself when a limit is reached. Kept apart from the
+    /// flag above, so that one search leaves nothing behind for the next.
+    over: AtomicBool,
     budget: Budget,
     node_limit: Option<u64>,
     /// Nodes of all threads, updated now and then.
@@ -371,15 +375,15 @@ struct Shared<'a> {
 }
 
 impl Shared<'_> {
-    /// Looks at clock and stop flag; returns the node count for the next look.
+    /// Looks at clock and flags; returns the node count for the next look.
     fn poll(&self, w: &mut Worker) -> u64 {
         const INTERVAL: u64 = 1024;
         let total = self.nodes.fetch_add(w.nodes - w.published, Relaxed) + w.nodes - w.published;
         w.published = w.nodes;
         if self.node_limit.is_some_and(|n| total >= n) || w.id == 0 && self.budget.is_exhausted() {
-            self.stop.store(true, Relaxed);
+            self.over.store(true, Relaxed);
         }
-        w.stopped = self.stop.load(Relaxed);
+        w.stopped = self.over.load(Relaxed) || self.interrupt.load(Relaxed);
         let left = self
             .node_limit
             .map_or(INTERVAL, |n| n.saturating_sub(total).max(1));
@@ -409,7 +413,7 @@ pub struct Engine {
     options: Options,
     table: Table,
     workers: Vec<Worker>,
-    stop: Arc<AtomicBool>,
+    interrupt: Arc<AtomicBool>,
     /// Score of the last search, to notice when things go wrong.
     last_score: Option<i32>,
 }
@@ -420,7 +424,7 @@ impl Engine {
         Engine {
             table: Table::new(options.hash_mb),
             workers: (0..threads).map(Worker::new).collect(),
-            stop: Arc::new(AtomicBool::new(false)),
+            interrupt: Arc::new(AtomicBool::new(false)),
             last_score: None,
             options,
         }
@@ -440,9 +444,11 @@ impl Engine {
         self.options = options;
     }
 
-    /// Setting this flag ends the current search as soon as possible.
+    /// Setting this flag ends the current search as soon as possible. Whoever
+    /// sets it has to clear it before the next search; the engine does not touch
+    /// it, because it cannot know whether a request to stop is old or new.
     pub fn stop_flag(&self) -> Arc<AtomicBool> {
-        self.stop.clone()
+        self.interrupt.clone()
     }
 
     /// Forgets everything learned in earlier games.
@@ -455,8 +461,7 @@ impl Engine {
         self.last_score = None;
     }
 
-    /// Searches a position. `on_report` is called after every iteration. The
-    /// stop flag must have been cleared by the caller beforehand.
+    /// Searches a position. `on_report` is called after every iteration.
     pub fn search(
         &mut self,
         pos: &Position,
@@ -476,7 +481,8 @@ impl Engine {
         }
         let ctx = Shared {
             table: &self.table,
-            stop: &self.stop,
+            interrupt: &self.interrupt,
+            over: AtomicBool::new(false),
             budget,
             node_limit: limits.nodes,
             nodes: AtomicU64::new(0),
@@ -512,7 +518,7 @@ impl Engine {
                     scope.spawn(move || h.iterate(ctx, &limits, |_| {}));
                 }
                 main.iterate(&ctx, limits, |w| on_report(&report(w)));
-                self.stop.store(true, Relaxed);
+                ctx.over.store(true, Relaxed);
             });
         }
 
