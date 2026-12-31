@@ -72,13 +72,18 @@ pub fn parse_position(text: &str) -> Result<Position, String> {
         }
         other => return Err(format!("unknown position type {other:?}")),
     };
+    play_moves(&mut pos, moves)?;
+    Ok(pos)
+}
+
+fn play_moves(pos: &mut Position, moves: &str) -> Result<(), String> {
     for text in moves.split_whitespace() {
         let mv = icn::parse_move(text)
             .and_then(|m| pos.find_move(m))
             .ok_or_else(|| format!("illegal move {text}"))?;
         pos.play(mv);
     }
-    Ok(pos)
+    Ok(())
 }
 
 /// Parses everything after `go`. Unknown words are errors: a typo must not turn
@@ -188,6 +193,10 @@ impl Interrupts {
 struct Session {
     engine: Engine,
     pos: Position,
+    /// The command that led to the current position. During a game each command
+    /// repeats the previous one and adds a move or two, so only those have to be
+    /// played.
+    shown: String,
     interrupts: Arc<Interrupts>,
 }
 
@@ -203,6 +212,7 @@ pub fn run() {
         engine,
         pos: Position::new(&crate::variants::all()[0].setup()).expect("the first variant is valid"),
         interrupts: interrupts.clone(),
+        shown: String::new(),
     };
     // Reading happens on its own thread, so that `stop` gets through while the
     // main thread is searching.
@@ -262,7 +272,7 @@ impl Session {
                 Ok(())
             }
             "setoption" => self.set_option(rest),
-            "position" => parse_position(rest).map(|p| self.pos = p),
+            "position" => self.set_position(rest.trim()),
             "go" => self.go(rest),
             "bench" => self.bench(rest),
             "perft" => rest
@@ -348,6 +358,22 @@ impl Session {
         Ok(())
     }
 
+    fn set_position(&mut self, text: &str) -> Result<(), String> {
+        let added = text
+            .strip_prefix(self.shown.as_str())
+            .filter(|t| t.starts_with(' ') && self.shown.contains(" moves "));
+        let known = std::mem::take(&mut self.shown);
+        if let Some(moves) = added {
+            let mut next = self.pos.clone();
+            play_moves(&mut next, moves)?;
+            self.pos = next;
+        } else if known.is_empty() || known != text {
+            self.pos = parse_position(text)?;
+        }
+        self.shown = text.to_string();
+        Ok(())
+    }
+
     fn go(&mut self, text: &str) -> Result<(), String> {
         let limits = match parse_limits(text, self.pos.turn()) {
             Ok(l) => l,
@@ -402,6 +428,40 @@ mod tests {
         ] {
             assert!(parse_position(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn continuing_a_game_equals_starting_over() {
+        let mut s = Session {
+            engine: Engine::new(Options {
+                hash_mb: 1,
+                ..Options::default()
+            }),
+            pos: parse_position("variant Core").unwrap(),
+            shown: String::new(),
+            interrupts: Arc::default(),
+        };
+        let steps = [
+            "variant Classical",
+            "variant Classical moves 5,2>5,4",
+            "variant Classical moves 5,2>5,4 5,7>5,5",
+            "variant Classical moves 5,2>5,4 5,7>5,5",
+            "variant Classical moves 5,2>5,4 5,7>5,5 7,1>6,3 2,8>3,6",
+            // Taking back, and a different game that begins with the same text.
+            "variant Classical moves 5,2>5,4",
+            "variant Classical_Plus moves 5,2>5,4",
+        ];
+        for text in steps {
+            s.set_position(text).unwrap();
+            let fresh = parse_position(text).unwrap();
+            assert_eq!(s.pos.setup(), fresh.setup(), "{text}");
+            assert_eq!(s.pos.key(), fresh.key(), "{text}");
+            assert_eq!(s.pos.repetitions(), fresh.repetitions(), "{text}");
+        }
+        // After an error, nothing is taken for granted.
+        assert!(s.set_position("variant Classical moves 1,1>9,9").is_err());
+        s.set_position("variant Classical moves 5,2>5,4").unwrap();
+        assert_eq!(s.pos.turn(), Color::Black);
     }
 
     #[test]
