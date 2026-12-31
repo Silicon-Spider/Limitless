@@ -221,6 +221,12 @@ website's engine interface.
 * Exchange evaluation treats huygens and roses that are blocked at first as blocked
   for good.
 * There is no neural network. The feature counts of the evaluation would be a
-  natural input for a small one.
+  natural input for a small one. A quick experiment with 13,000 games (32 and 16
+  hidden units on all counts of both sides) predicted held-out results only 0.9%
+  better than the fitted weights, so it would need far more data to pay for the
+  time it costs. For comparison, the first fit of the weights gained 2.5%.
+* Terms for escape squares of the king, pieces protected by pawns, the number of
+  attackers, and threats depending on who is to move improved that prediction by
+  0.2% together, and were left out.
 * Armies without a queen or two rooks do not always manage to mate in the open;
   `lab mates` shows which ones.
