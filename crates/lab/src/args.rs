@@ -24,12 +24,18 @@ impl Args {
                 continue;
             };
             if let Some((name, value)) = name.split_once('=') {
+                // `--pin=no` must not mean `--pin`.
+                if flags.contains(&name) {
+                    return Err(format!("--{name} takes no value"));
+                }
                 options.push((name.to_string(), Some(value.to_string())));
             } else if flags.contains(&name) {
                 options.push((name.to_string(), None));
             } else {
                 let value = words
                     .next()
+                    // A forgotten value must not swallow the option behind it.
+                    .filter(|v| !v.starts_with("--"))
                     .ok_or_else(|| format!("--{name} needs a value"))?;
                 options.push((name.to_string(), Some(value)));
             }
@@ -127,6 +133,10 @@ mod tests {
     #[test]
     fn mistakes_are_reported() {
         assert!(Args::parse(["--elo0".to_string()], &[]).is_err());
+        for bad in ["--elo0 --pin", "--pin=no", "--pin="] {
+            let words = bad.split_whitespace().map(String::from);
+            assert!(Args::parse(words, &["pin"]).is_err(), "{bad}");
+        }
         let mut a = args("--elo0 five --typo 3");
         assert!(a.get::<f64>("elo0").is_err());
         assert_eq!(a.finish(), Err("unknown option --typo".into()));

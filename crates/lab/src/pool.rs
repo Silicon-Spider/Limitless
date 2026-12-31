@@ -4,9 +4,10 @@
 //! receives finished pairs, one at a time. Tools with feedback, such as SPSA,
 //! can therefore keep their state in plain variables.
 
-use crate::engine::{Engine, EngineConfig};
+use crate::engine::{Engine, EngineConfig, EngineError};
 use crate::game::{Fault, FaultKind, Game, GameConfig, Pair, play_game};
 use crate::openings::Opening;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
@@ -25,10 +26,7 @@ pub struct Task {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Next {
     Continue,
-    /// Start nothing new, but let running pairs finish: dropping them would
-    /// favour results that come in quickly.
-    Drain,
-    /// Stop at once.
+    /// Stop at once and forget the pairs in progress.
     Abort,
 }
 
@@ -95,12 +93,10 @@ impl Pool<'_> {
             for q in &mut queues {
                 running += give(q) as usize;
             }
-            let mut draining = false;
             while running > 0 {
                 let message = inbox.recv_timeout(std::time::Duration::from_millis(200));
                 if was_interrupted() {
                     stop.store(true, Ordering::Relaxed);
-                    draining = true;
                 }
                 let (worker, pair) = match message {
                     Ok(m) => m,
@@ -108,17 +104,12 @@ impl Pool<'_> {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
                 running -= 1;
-                if let Some(pair) = pair {
-                    match done(pair) {
-                        Next::Continue => {}
-                        Next::Drain => draining = true,
-                        Next::Abort => {
-                            draining = true;
-                            stop.store(true, Ordering::Relaxed);
-                        }
-                    }
+                if let Some(pair) = pair
+                    && done(pair) == Next::Abort
+                {
+                    stop.store(true, Ordering::Relaxed);
                 }
-                if draining {
+                if stop.load(Ordering::Relaxed) {
                     queues[worker] = None;
                 } else {
                     running += give(&mut queues[worker]) as usize;
@@ -137,31 +128,44 @@ impl Pool<'_> {
     ) {
         let mut engines: Option<[Engine; 2]> = None;
         while let Ok(task) = tasks.recv() {
-            let pair = self.play_pair(id, &mut engines, &task, stop);
+            let play = || self.play_pair(id, &mut engines, &task, stop);
+            let pair = catch_unwind(AssertUnwindSafe(play)).unwrap_or_else(|bug| {
+                // The fault is ours. Without this message everybody would wait
+                // for the pair for ever.
+                stop.store(true, Ordering::Relaxed);
+                let _ = results.send((id, None));
+                resume_unwind(bug)
+            });
             if results.send((id, pair)).is_err() {
                 return;
             }
         }
     }
 
-    fn play_pair(
+    /// Plays both games of a pair. `None` if the match ends in the meantime.
+    fn play_pair<'a>(
         &self,
         id: usize,
-        engines: &mut Option<[Engine; 2]>,
+        engines: &mut Option<[Engine<'a>; 2]>,
         task: &Task,
-        stop: &AtomicBool,
+        stop: &'a AtomicBool,
     ) -> Option<Pair> {
         let mut pair = Pair {
             index: task.index,
             opening: task.opening.clone(),
             games: Vec::new(),
         };
+        // An engine that dies while everything is being stopped did not crash;
+        // it was stopped, too.
+        let stopped = || stop.load(Ordering::Relaxed) || was_interrupted();
         for white in [task.first_white, 1 - task.first_white] {
             let ready = match engines {
                 Some(e) => e,
-                None => match self.start(id) {
+                None => match self.start(id, stop) {
                     Ok(e) => engines.insert(e),
-                    Err((engine, detail)) => {
+                    Err(_) if stopped() => return None,
+                    Err((engine, error)) => {
+                        let detail = error.to_string();
                         pair.games.push(failed_start(white, engine, detail));
                         return Some(pair);
                     }
@@ -175,6 +179,9 @@ impl Pool<'_> {
             }
             let game = play_game(ready, &task.opening, white, self.game, stop)?;
             let fault = game.fault.as_ref().map(|f| f.kind);
+            if fault.is_some() && stopped() {
+                return None;
+            }
             pair.games.push(game);
             if fault.is_some_and(|k| k != FaultKind::TimeLoss) {
                 *engines = None; // do not trust these processes any more
@@ -186,11 +193,14 @@ impl Pool<'_> {
         Some(pair)
     }
 
-    fn start(&self, id: usize) -> Result<[Engine; 2], (usize, String)> {
+    fn start<'a>(
+        &self,
+        id: usize,
+        stop: &'a AtomicBool,
+    ) -> Result<[Engine<'a>; 2], (usize, EngineError)> {
         let core = self.pin.then_some(id);
-        let a = Engine::start(&self.engines[0], core).map_err(|e| (0, e.to_string()))?;
-        let b = Engine::start(&self.engines[1], core).map_err(|e| (1, e.to_string()))?;
-        Ok([a, b])
+        let start = |i: usize| Engine::start(&self.engines[i], core, stop).map_err(|e| (i, e));
+        Ok([start(0)?, start(1)?])
     }
 }
 
@@ -205,5 +215,92 @@ fn failed_start(white: usize, engine: usize, detail: String) -> Game {
             kind: FaultKind::Crash,
             detail,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Script;
+    use crate::game::{Adjudication, TimeControl};
+    use std::time::Duration;
+
+    fn game() -> GameConfig {
+        GameConfig {
+            control: [TimeControl::Depth(1); 2],
+            margin: Duration::ZERO,
+            adjudication: Adjudication::default(),
+        }
+    }
+
+    fn task(index: u64, opening: &str) -> Task {
+        Task {
+            index,
+            opening: Opening {
+                variant: "Classical",
+                moves: opening.split_whitespace().map(String::from).collect(),
+            },
+            first_white: 1,
+            options: Default::default(),
+        }
+    }
+
+    fn engines(path: &str) -> [EngineConfig; 2] {
+        ["new", "base"].map(|name| EngineConfig {
+            name: name.into(),
+            path: path.into(),
+            options: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn engines_that_do_not_start_ruin_the_pair() {
+        let mut supply = (0..3).map(|i| task(i, "1,2>1,3"));
+        let mut pairs = Vec::new();
+        Pool {
+            engines: &engines("/nonexistent/engine"),
+            game: &game(),
+            workers: 2,
+            pin: false,
+        }
+        .run(
+            || supply.next(),
+            |pair| {
+                pairs.push(pair);
+                Next::Continue
+            },
+        );
+        pairs.sort_by_key(|p| p.index);
+        assert_eq!(pairs.len(), 3);
+        for (i, pair) in pairs.iter().enumerate() {
+            assert_eq!(pair.index, i as u64);
+            assert_eq!(pair.score(), None);
+            let fault = pair.faults().next().unwrap();
+            assert_eq!((fault.engine, fault.kind), (0, FaultKind::Crash));
+            assert!(fault.detail.contains("/nonexistent/engine"));
+        }
+    }
+
+    /// A bug in the runner itself must end the run, not leave it waiting for a
+    /// pair that never comes.
+    #[test]
+    #[should_panic(expected = "a scoped thread panicked")]
+    fn a_panic_ends_the_run() {
+        let mut index = 0;
+        // The second pair has an impossible opening. Nobody checks that here,
+        // because it is done when a book is loaded.
+        let next = || {
+            index += 1;
+            Some(task(index, if index == 2 { "1,2>9,9" } else { "" }))
+        };
+        // The others are still at their first move when it happens.
+        let script = Script::polite("sleep 60");
+        Pool {
+            engines: &engines(&script.0),
+            game: &game(),
+            workers: 3,
+            pin: false,
+        }
+        .run(next, |_| Next::Continue);
     }
 }

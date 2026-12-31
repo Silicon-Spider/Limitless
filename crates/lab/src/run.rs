@@ -9,6 +9,10 @@
 //! * `pairs.jsonl`: one line per finished pair with all moves, scores, depths,
 //!   node counts and times. Lines are only ever appended.
 //! * `report.txt`, `result.json`: the outcome.
+//!
+//! The outcome depends on nothing but the lines of the log, so it is the same
+//! whether a run was interrupted or not, and on how many threads or machines the
+//! pairs were played.
 
 use crate::args::Args;
 use crate::builder::{self, Binary};
@@ -17,12 +21,12 @@ use crate::engine::EngineConfig;
 use crate::game::{Adjudication, GameConfig, Pair, TimeControl};
 use crate::json::{Json, object};
 use crate::openings::{Book, Schedule, variant_set};
-use crate::pool::{Next, Pool, Task, catch_interrupts, was_interrupted};
-use crate::stats::{Model, Sprt, Verdict};
-use crate::tally::{Judgement, Tally};
-use std::collections::BTreeSet;
+use crate::pool::{Next, Pool, Task, catch_interrupts};
+use crate::stats::{Model, Sprt};
+use crate::tally::{Count, Judgement, Tally};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -128,14 +132,91 @@ const IDENTITY: [&str; 10] = [
     "scale_to",
 ];
 
+/// What matters about an entry of a manifest. An engine is its binary and its
+/// options; it does not matter where it was found and what it was called.
+fn essence(manifest: &Json, key: &str) -> Json {
+    match manifest.get(key) {
+        None => Json::Null,
+        Some(Json::Arr(engines)) if key == "engines" => {
+            let part = |e: &Json, k: &str| e.get(k).cloned().unwrap_or(Json::Null);
+            let engine = |e| object(["role", "hash", "options"].map(|k| (k, part(e, k))));
+            Json::Arr(engines.iter().map(engine).collect())
+        }
+        Some(value) => value.clone(),
+    }
+}
+
 fn same_run(a: &Json, b: &Json) -> Result<(), String> {
     for key in IDENTITY {
-        if a.get(key) != b.get(key) {
-            let show = |j: &Json| j.get(key).map_or("nothing".into(), Json::compact);
-            return Err(format!("{key} differs: {} against {}", show(a), show(b)));
+        let (x, y) = (essence(a, key), essence(b, key));
+        if x != y {
+            let (x, y) = (x.compact(), y.compact());
+            return Err(format!("{key} differs: {x} against {y}"));
+        }
+    }
+    // The same binary searches the same tree everywhere, or something is wrong
+    // with it or with a machine. Not every engine has a signature.
+    let signatures = |j: &Json| -> Vec<Option<u64>> {
+        let engines = j.get("engines").and_then(Json::as_arr).unwrap_or(&[]);
+        let signature = |e: &Json| e.get("signature").and_then(Json::as_u64);
+        engines.iter().map(signature).collect()
+    };
+    for (x, y) in signatures(a).into_iter().zip(signatures(b)) {
+        if let (Some(x), Some(y)) = (x, y)
+            && x != y
+        {
+            return Err(format!("signature differs: {x} against {y}"));
         }
     }
     Ok(())
+}
+
+/// The part of the schedule that a run plays: every `of`-th pair, beginning with
+/// the `nth`, which is counted from 1, after leaving out the first `from` pairs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shard {
+    nth: u64,
+    of: u64,
+    from: u64,
+}
+
+impl Shard {
+    const WHOLE: Shard = Shard {
+        nth: 1,
+        of: 1,
+        from: 0,
+    };
+
+    fn parse(text: &str) -> Result<Shard, String> {
+        text.split_once('/')
+            .and_then(|(a, b)| {
+                Some(Shard {
+                    nth: a.parse().ok()?,
+                    of: b.parse().ok()?,
+                    from: 0,
+                })
+            })
+            .filter(|s| (1..=s.of).contains(&s.nth))
+            .ok_or_else(|| format!("--shard: cannot understand {text:?}; use e.g. 1/20 to 20/20"))
+    }
+
+    /// Number of its first pair. Pairs are counted from 0.
+    fn first(self) -> u64 {
+        self.from + self.nth - 1
+    }
+
+    /// How many of the pairs below `end` belong to it.
+    fn pairs_below(self, end: u64) -> u64 {
+        end.saturating_sub(self.first()).div_ceil(self.of)
+    }
+
+    /// The entries `shard` and `from` of a manifest.
+    fn to_json(self) -> [(&'static str, Json); 2] {
+        [
+            ("shard", vec![self.nth, self.of].into()),
+            ("from", self.from.into()),
+        ]
+    }
 }
 
 fn read_json(path: &Path) -> Result<Json, String> {
@@ -144,25 +225,65 @@ fn read_json(path: &Path) -> Result<Json, String> {
     Json::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Reads the pairs of a run. A damaged last line, left by a crash or a full
-/// disk, is ignored; damage anywhere else is an error.
+/// Takes the log of a run apart. A damaged last line, left by a crash or a full
+/// disk, is ignored; damage anywhere else is an error. Returns the pairs and the
+/// length of the undamaged part.
+fn parse_log(bytes: &[u8]) -> Result<(Vec<Pair>, usize), String> {
+    let mut pairs = Vec::new();
+    let mut good = 0;
+    for (i, line) in bytes.split_inclusive(|&b| b == b'\n').enumerate() {
+        let pair = std::str::from_utf8(line)
+            .map_err(|e| e.to_string())
+            .and_then(Json::parse)
+            .and_then(|j| Pair::from_json(&j));
+        match pair {
+            Ok(p) => pairs.push(p),
+            Err(_) if line.trim_ascii().is_empty() => {}
+            Err(_) if !line.ends_with(b"\n") => break,
+            Err(e) => return Err(format!("line {}: {e}", i + 1)),
+        }
+        good += line.len();
+    }
+    Ok((pairs, good))
+}
+
+/// Reads the pairs of a run.
 pub fn read_pairs(dir: &Path) -> Result<Vec<Pair>, String> {
     let path = dir.join("pairs.jsonl");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
-    let mut pairs = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        match Json::parse(line).and_then(|j| Pair::from_json(&j)) {
-            Ok(p) => pairs.push(p),
-            Err(_) if i + 1 == lines.len() && !text.ends_with('\n') => {}
-            Err(e) => return Err(format!("{} line {}: {e}", path.display(), i + 1)),
-        }
-    }
+    let (pairs, _) = parse_log(&bytes).map_err(|e| format!("{} {e}", path.display()))?;
     Ok(pairs)
+}
+
+/// Opens the log of a run to continue it, and returns what is in it already.
+fn open_log(path: &Path) -> Result<(File, Vec<Pair>), String> {
+    let error = |e: std::io::Error| format!("cannot open {}: {e}", path.display());
+    let mut log = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)
+        .map_err(error)?;
+    if !claim(&log) {
+        return Err(format!(
+            "{} is in use; the run is still going on",
+            path.display()
+        ));
+    }
+    let mut bytes = Vec::new();
+    log.read_to_end(&mut bytes).map_err(error)?;
+    let (pairs, good) = parse_log(&bytes).map_err(|e| format!("{} {e}", path.display()))?;
+    // If the last line is incomplete, the next one would be attached to it, and
+    // both would be lost.
+    log.set_len(good as u64).map_err(error)?;
+    if good > 0 && bytes[good - 1] != b'\n' {
+        log.write_all(b"\n").map_err(error)?;
+    }
+    Ok((log, pairs))
 }
 
 fn sprt_from_manifest(m: &Json) -> Result<Option<Sprt>, String> {
@@ -189,29 +310,61 @@ fn sprt_from_manifest(m: &Json) -> Result<Option<Sprt>, String> {
     .map(Some)
 }
 
+/// Reserves a file for this process until it is closed, which also happens when
+/// the process dies. Returns false if another process was first.
+fn claim(file: &File) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn flock(fd: i32, operation: i32) -> i32;
+        }
+        const LOCK_EX: i32 = 2;
+        const LOCK_NB: i32 = 4;
+        // SAFETY: the descriptor is open, and no memory is involved.
+        let failed = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } != 0;
+        // Some file systems have no locks. Better no protection than no tests.
+        !failed || std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        true
+    }
+}
+
 /// Keeps two timed matches from disturbing each other on one machine.
-struct MachineLock(PathBuf);
+pub struct MachineLock(File);
 
 impl MachineLock {
-    fn acquire() -> Result<MachineLock, String> {
+    pub fn acquire() -> Result<MachineLock, String> {
         let path = std::env::temp_dir().join("limitless-lab.lock");
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let pid = text.trim();
-            if !pid.is_empty() && Path::new("/proc").join(pid).exists() {
-                return Err(format!(
-                    "another timed match is running (process {pid}); two at once would distort each other. Use --force to ignore this."
-                ));
-            }
+        let error = |e: std::io::Error| format!("cannot use {}: {e}", path.display());
+        let mut file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(error)?;
+        if !claim(&file) {
+            let mut pid = String::new();
+            let _ = file.read_to_string(&mut pid);
+            return Err(format!(
+                "another timed match is running (process {pid}); two at once would distort each other. Use --force to ignore this."
+            ));
         }
-        std::fs::write(&path, std::process::id().to_string())
-            .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-        Ok(MachineLock(path))
+        // The content is only for the message above.
+        file.set_len(0)
+            .and_then(|()| write!(file, "{}", std::process::id()))
+            .map_err(error)?;
+        Ok(MachineLock(file))
     }
 }
 
 impl Drop for MachineLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = self.0.set_len(0);
     }
 }
 
@@ -274,18 +427,35 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
     let shared = engine_options(args.all("option"))?;
     let mut options = [args.all("new-option"), args.all("base-option")].map(engine_options);
     let scale_to: Option<u64> = args.get("scale-to-nps")?;
-    let (shard, shards) = match args.text("shard") {
-        None => (0, 1),
-        Some(t) => t
-            .split_once('/')
-            .and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)))
-            .filter(|(a, b)| a < b)
-            .ok_or_else(|| format!("--shard: cannot understand {t:?}; use e.g. 0/20 to 19/20"))?,
+    let shard = Shard {
+        from: args.or("from", 0)?,
+        ..args
+            .text("shard")
+            .map_or(Ok(Shard::WHOLE), |t| Shard::parse(&t))?
     };
+    // Whoever plays only some of the pairs does not know when the test is over.
+    // Stopping at results of its own would leave gaps in the schedule, and just
+    // where these were extreme.
+    let part = shard != Shard::WHOLE;
+    if part && max_games.is_none() {
+        return Err("a part of a test needs --max-games; `lab merge` finds the verdict".into());
+    }
+    let own_test = test.filter(|_| !part);
     let name = args.text("name").unwrap_or_else(|| "test".into());
     let out = args.text("out");
     let ledger = args.text("ledger");
     args.finish()?;
+    if resume && out.is_none() {
+        return Err("--resume needs --out, the folder of the run to be continued".into());
+    }
+
+    // Building engines and measuring their speed disturbs the timed games of
+    // others as much as playing does.
+    let timed = common.game.control.iter().any(|c| c.is_timed());
+    let _lock = match (timed, force) {
+        (true, false) => Some(MachineLock::acquire()?),
+        _ => None,
+    };
 
     // Engines.
     let binaries: [Binary; 2] = [
@@ -336,8 +506,9 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
     if let Some(reference) = scale_to {
         let nps = signatures[1]
             .as_ref()
-            .ok_or("the base engine has no benchmark to scale by")?
-            .nps;
+            .map(|s| s.nps)
+            .filter(|&nps| nps > 0)
+            .ok_or("the base engine has no benchmark to scale by")?;
         scale = reference as f64 / nps as f64;
         common.game.control = common.game.control.map(|c| c.scaled(scale));
     }
@@ -366,6 +537,7 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
             ("options", describe_options(&engines[i].options)),
         ])
     };
+    let [shard_entry, from_entry] = shard.to_json();
     let manifest = object([
         ("format", 1u64.into()),
         ("name", name.as_str().into()),
@@ -400,7 +572,8 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
                 ])
             }),
         ),
-        ("shard", vec![shard, shards].into()),
+        shard_entry,
+        from_entry,
         (
             "nps",
             signatures[1].as_ref().map_or(Json::Null, |s| s.nps.into()),
@@ -408,10 +581,27 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
         ("cpu", cpu_name().into()),
         ("concurrency", common.workers.into()),
     ]);
+    let schedule = Schedule::new(&common.book, &common.variants, common.seed)?;
+    let budget = max_games.map_or(u64::MAX, |g| g.div_ceil(2));
+    // Without a clock engines play the same game again when they get the same
+    // opening again. That would count one observation several times.
+    let supply = match timed {
+        true => u64::MAX,
+        false => shard.pairs_below(schedule.distinct_pairs()),
+    };
+    if own_test.is_none() && budget > supply {
+        return Err(format!(
+            "the book has only {supply} different pairs for this. Without a clock a repeated opening gives\n\
+             the same games again, so use at most --max-games {}, a clock, or a larger book",
+            2 * supply
+        ));
+    }
+    let wanted = budget.min(supply);
+
     let manifest_path = dir.join("manifest.json");
-    let mut tally = Tally::default();
-    let mut finished: BTreeSet<u64> = BTreeSet::new();
-    if manifest_path.exists() {
+    let log_path = dir.join("pairs.jsonl");
+    let resuming = manifest_path.exists();
+    if resuming {
         if !resume {
             return Err(format!(
                 "{} already exists; use --resume to continue it",
@@ -420,24 +610,36 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
         }
         let old = read_json(&manifest_path)?;
         same_run(&old, &manifest).map_err(|e| format!("cannot resume {}: {e}", dir.display()))?;
-        if old.get("shard") != manifest.get("shard") {
-            return Err("cannot resume with a different shard".into());
-        }
-        for p in read_pairs(&dir)? {
-            if finished.insert(p.index) {
-                tally.add(&p);
+        for (key, value) in shard.to_json() {
+            if old.get(key) != Some(&value) {
+                return Err("cannot resume with a different part of the schedule".into());
             }
         }
-        println!("Resuming after {} pairs.", finished.len());
     } else {
+        if log_path.exists() {
+            return Err(format!(
+                "{} is there, but the manifest that belongs to it is not",
+                log_path.display()
+            ));
+        }
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         std::fs::write(&manifest_path, manifest.pretty())
             .map_err(|e| format!("cannot write manifest: {e}"))?;
     }
+    let (mut log, pairs) = open_log(&log_path)?;
+    let mut count = Count::new(own_test, shard.first(), shard.of);
+    let mut finished: BTreeSet<u64> = BTreeSet::new();
+    for p in pairs {
+        if finished.insert(p.index) {
+            count.add(p);
+        }
+    }
+    if resuming {
+        println!("Resuming after {} pairs.", finished.len());
+    }
 
     // The plan, before spending any time on it.
-    let schedule = Schedule::new(&common.book, &common.variants, common.seed)?;
     println!(
         "{name}: {} against {}",
         binaries[0].label, binaries[1].label
@@ -464,13 +666,21 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
             t.expected_games(0.5 * (t.elo0 + t.elo1), 0.045)
         );
     }
+    if budget > supply {
+        println!(
+            "The run ends after {} games at the latest, when all openings of the book have been used:\n\
+             without a clock, repeating an opening would only repeat the games.",
+            2 * supply
+        );
+    }
+    if part {
+        println!(
+            "This is a part of the whole: pairs {}, {} and so on.",
+            shard.first(),
+            shard.first() + shard.of
+        );
+    }
     println!("Writing to {}\n", dir.display());
-
-    let timed = common.game.control.iter().any(|c| c.is_timed());
-    let _lock = match (timed, force) {
-        (true, false) => Some(MachineLock::acquire()?),
-        _ => None,
-    };
     if timed && load_average().is_some_and(|l| l > 1.5) {
         println!(
             "Warning: the machine is busy (load {:.1}); timed games will suffer.\n",
@@ -478,19 +688,15 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
         );
     }
 
-    let mut log = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("pairs.jsonl"))
-        .map_err(|e| format!("cannot open the game log: {e}"))?;
-    let budget = max_games.map_or(u64::MAX, |g| g.div_ceil(2));
-    let mut assigned = finished.len() as u64;
-    let mut index = shard;
+    let resumed = finished.len() as u64;
+    let mut played = resumed;
+    let mut assigned = resumed;
+    let mut index = shard.first();
     let next = || -> Option<Task> {
         while finished.contains(&index) {
-            index += shards;
+            index += shard.of;
         }
-        if assigned >= budget {
+        if assigned >= wanted {
             return None;
         }
         assigned += 1;
@@ -501,65 +707,60 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
             first_white,
             options: Default::default(),
         };
-        index += shards;
+        index += shard.of;
         Some(task)
     };
-    catch_interrupts();
-    let begin = Instant::now();
-    let mut shown = Instant::now();
-    let mut write_error = None;
-    let mut decided = false;
-    let resumed = tally.pairs();
     let pool = Pool {
         engines: &engines,
         game: &common.game,
         workers: common.workers,
         pin: common.pin,
     };
-    pool.run(next, |pair| {
-        if let Err(e) = append(&mut log, &pair) {
-            write_error = Some(e);
-            return Next::Abort;
-        }
-        tally.add(&pair);
-        if tally.first_void.is_some() {
-            return Next::Abort;
-        }
-        let verdict = test.map_or(Verdict::Running, |t| t.verdict(&tally.total.penta));
-        if shown.elapsed() > Duration::from_secs(10) || verdict != Verdict::Running && !decided {
-            shown = Instant::now();
-            let rate = (tally.pairs() - resumed) as f64 * 2.0 / begin.elapsed().as_secs_f64();
-            println!("{}  {rate:.1} games/s", tally.line(test.as_ref()));
-        }
-        if verdict != Verdict::Running {
-            decided = true;
-        }
-        if decided { Next::Drain } else { Next::Continue }
-    });
+    let begin = Instant::now();
+    let mut shown = Instant::now();
+    let mut write_error = None;
+    catch_interrupts();
+    if !count.is_over() {
+        pool.run(next, |pair| {
+            if let Err(e) = append(&mut log, &pair) {
+                write_error = Some(e);
+                return Next::Abort;
+            }
+            played += 1;
+            let before = count.is_over();
+            count.add(pair);
+            let over = count.is_over();
+            if shown.elapsed() > Duration::from_secs(10) || over && !before {
+                shown = Instant::now();
+                let rate = (played - resumed) as f64 * 2.0 / begin.elapsed().as_secs_f64();
+                println!("{}  {rate:.1} games/s", count.tally.line(own_test.as_ref()));
+            }
+            // What is still going on comes later in the schedule than the pair
+            // that has decided the test, so it is of no interest.
+            if over { Next::Abort } else { Next::Continue }
+        });
+    }
     if let Some(e) = write_error {
         return Err(e);
     }
-    let judgement = Judgement::of(&tally, test.as_ref());
-    let interrupted =
-        was_interrupted() && matches!(judgement, Judgement::Inconclusive | Judgement::Complete);
-    println!("\n{}", tally.report(test.as_ref()));
-    if interrupted {
-        println!(
-            "Interrupted. Continue with --resume --out {}",
-            dir.display()
-        );
+    let tally = &count.tally;
+    let judgement = if played < wanted && !count.is_over() {
+        Judgement::Interrupted
     } else {
-        println!("{}", judgement.explain());
+        count.judgement()
+    };
+    println!("\n{}", tally.report(own_test.as_ref()));
+    println!("{}", judgement.explain());
+    save_result(&dir, tally, own_test.as_ref(), &judgement)?;
+    if judgement == Judgement::Interrupted {
+        println!("Add this to the command: --resume --out {}", dir.display());
+    } else if part {
+        println!("Combine it with the other parts by `lab merge`.");
     }
-    save_result(&dir, &tally, test.as_ref(), &judgement)?;
-    if let Some(path) = ledger.filter(|_| !interrupted) {
-        append_ledger(&path, &manifest, &tally, test.as_ref(), &judgement)?;
+    if let Some(path) = ledger.filter(|_| judgement != Judgement::Interrupted) {
+        append_ledger(&path, &manifest, tally, own_test.as_ref(), &judgement)?;
     }
-    Ok(if interrupted {
-        130
-    } else {
-        judgement.exit_code()
-    })
+    Ok(judgement.exit_code())
 }
 
 fn append(log: &mut File, pair: &Pair) -> Result<(), String> {
@@ -637,51 +838,94 @@ pub fn merge(mut args: Args) -> Result<i32, String> {
     let ledger = args.text("ledger");
     let dirs = args.positional();
     args.finish()?;
-    let (first, _) = dirs
-        .split_first()
-        .ok_or("merge needs the directories of the runs")?;
-    let manifest = read_json(&Path::new(first).join("manifest.json"))?;
-    let mut tally = Tally::default();
-    let mut seen = BTreeSet::new();
-    let mut log = String::new();
-    let mut duplicates = 0;
-    for dir in &dirs {
-        let m = read_json(&Path::new(dir).join("manifest.json"))?;
-        same_run(&manifest, &m).map_err(|e| format!("{dir} is a different test: {e}"))?;
-        let pairs = read_pairs(Path::new(dir))?;
+    let mut runs = Vec::new();
+    for dir in dirs {
+        let manifest = read_json(&Path::new(&dir).join("manifest.json"))?;
+        let shard: Vec<u64> = manifest
+            .get("shard")
+            .and_then(Json::as_arr)
+            .map_or(Vec::new(), |s| s.iter().filter_map(Json::as_u64).collect());
+        runs.push((shard, dir, manifest));
+    }
+    // It must not matter in which order the runs are named.
+    runs.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let mut manifest = match runs.first() {
+        Some((_, _, m)) => m.clone(),
+        None => return Err("merge needs the directories of the runs".into()),
+    };
+    let mut pairs: BTreeMap<u64, Pair> = BTreeMap::new();
+    let mut origin: BTreeMap<u64, &str> = BTreeMap::new();
+    for (_, dir, m) in &runs {
+        same_run(&manifest, m).map_err(|e| format!("{dir} is a different test: {e}"))?;
+        let mut found = read_pairs(Path::new(dir))?;
+        found.sort_by_key(|p| p.index);
         println!(
             "{dir}: {} pairs, {}",
-            pairs.len(),
+            found.len(),
             m.get("cpu").and_then(Json::as_str).unwrap_or("?")
         );
-        for p in pairs {
-            if seen.insert(p.index) {
-                log.push_str(&p.to_json().compact());
-                log.push('\n');
-                tally.add(&p);
-            } else {
-                duplicates += 1;
+        for p in found {
+            // Choosing between two results of one pair would mean choosing the
+            // outcome.
+            if let Some(other) = origin.insert(p.index, dir) {
+                return Err(format!(
+                    "pair {} is in {other} and again in {dir}; no pair may count twice",
+                    p.index
+                ));
+            }
+            pairs.insert(p.index, p);
+        }
+    }
+    let end = pairs.last_key_value().map_or(0, |(i, _)| i + 1);
+    let missing = end - pairs.len() as u64;
+    if missing > 0 {
+        println!("{missing} of the first {end} pairs are missing.");
+    }
+    let test = sprt_from_manifest(&manifest)?;
+    let mut count = Count::new(test, 0, 1);
+    let mut log = String::new();
+    for p in pairs.into_values() {
+        log.push_str(&p.to_json().compact());
+        log.push('\n');
+        count.add(p);
+    }
+    count.close();
+    let (tally, judgement) = (&count.tally, count.judgement());
+    println!("\n{}\n{}", tally.report(test.as_ref()), judgement.explain());
+    // Together they are the whole run, which can be continued as such.
+    if let Json::Obj(fields) = &mut manifest {
+        let whole = Shard::WHOLE.to_json();
+        for (key, value) in fields {
+            if let Some((_, w)) = whole.iter().find(|(k, _)| k == key) {
+                *value = w.clone();
             }
         }
     }
-    if duplicates > 0 {
-        println!("Ignored {duplicates} pairs that occurred twice.");
-    }
-    let test = sprt_from_manifest(&manifest)?;
-    let judgement = Judgement::of(&tally, test.as_ref());
-    println!("\n{}\n{}", tally.report(test.as_ref()), judgement.explain());
     if let Some(out) = out {
         let dir = Path::new(&out);
+        if dir.join("manifest.json").exists() || dir.join("pairs.jsonl").exists() {
+            return Err(format!("{out} already contains a run"));
+        }
         let error = |e: std::io::Error| format!("cannot write {out}: {e}");
         std::fs::create_dir_all(dir).map_err(error)?;
         std::fs::write(dir.join("manifest.json"), manifest.pretty()).map_err(error)?;
         std::fs::write(dir.join("pairs.jsonl"), log).map_err(error)?;
-        save_result(dir, &tally, test.as_ref(), &judgement)?;
+        save_result(dir, tally, test.as_ref(), &judgement)?;
     }
     if let Some(path) = ledger {
-        append_ledger(&path, &manifest, &tally, test.as_ref(), &judgement)?;
+        append_ledger(&path, &manifest, tally, test.as_ref(), &judgement)?;
     }
     Ok(judgement.exit_code())
+}
+
+/// A text as the value of an ICN tag, which has no way to write a quotation
+/// mark and must be neither empty nor very long.
+fn tag_value(text: &str) -> String {
+    let text = text.replace('"', "'").replace(char::is_control, " ");
+    match text.trim() {
+        "" => "?".into(),
+        t => t.chars().take(200).collect(),
+    }
 }
 
 /// Writes games in the format of infinitechess.org's game validator.
@@ -716,7 +960,7 @@ pub fn export(mut args: Args) -> Result<i32, String> {
                 let mut text = format!(
                     "[Event \"{}\"] [Variant \"{}\"] [Round \"{}\"] [UTCDate \"{date}\"] [UTCTime \"{time}\"] \
                      [White \"{}\"] [Black \"{}\"] [Result \"{}\"] [Termination \"{}\"] {} ",
-                    field("name"),
+                    tag_value(&field("name")),
                     variant.name,
                     pair.index + 1,
                     player(g.white),
@@ -745,4 +989,79 @@ pub fn export(mut args: Args) -> Result<i32, String> {
         .map_err(|e| format!("cannot write {out}: {e}"))?;
     println!("{n} games written to {out}");
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shards_are_counted_from_one() {
+        let shard = |text: &str| Shard::parse(text).unwrap();
+        assert_eq!(shard("1/1"), Shard::WHOLE);
+        assert_eq!((shard("3/20").first(), shard("20/20").first()), (2, 19));
+        for bad in ["0/3", "4/3", "3", "a/b", "1/0", "", "1/3/5"] {
+            assert!(Shard::parse(bad).is_err(), "{bad}");
+        }
+        for end in 0..30 {
+            for from in 0..5 {
+                let parts = (1..=4).map(|nth| Shard { nth, of: 4, from }.pairs_below(end));
+                assert_eq!(parts.sum::<u64>(), end.saturating_sub(from));
+            }
+        }
+        assert_eq!(shard("2/3").pairs_below(5), 2);
+    }
+
+    const PAIR: &str = r#"{"pair":0,"variant":"Chess","opening":"1,2>1,3","games":[{"white":0,"result":"1-0","reason":"Zürich \"rules\"","moves":"","cp":[],"depth":[],"nodes":[],"ms":[]}]}"#;
+
+    #[test]
+    fn a_log_may_be_cut_anywhere() {
+        let line = format!("{PAIR}\n");
+        let whole = line.repeat(3).into_bytes();
+        for cut in 0..=whole.len() {
+            let (pairs, good) = parse_log(&whole[..cut]).unwrap();
+            // A line without its line break is complete all the same.
+            assert_eq!(pairs.len(), (cut + 1) / line.len(), "{cut}");
+            let rest = cut - good;
+            assert!(rest < line.len() - 1 && (good + 1) % line.len() <= 1);
+        }
+        // Damage elsewhere is not overlooked, wherever it comes from.
+        for damage in ["{\"pair\":0,\"var", "\u{0}\u{0}"] {
+            let text = format!("{line}{damage}\n{line}");
+            assert!(parse_log(text.as_bytes()).unwrap_err().contains("line 2"));
+            let (pairs, good) = parse_log(format!("{line}{damage}").as_bytes()).unwrap();
+            assert_eq!((pairs.len(), good), (1, line.len()));
+        }
+        assert!(parse_log(b"\xff\n").is_err());
+    }
+
+    #[test]
+    fn a_log_is_mended_before_it_is_continued() {
+        let path = std::env::temp_dir().join(format!("lab-log-{}.jsonl", std::process::id()));
+        let line = format!("{PAIR}\n");
+        for (before, after, count) in [
+            (String::new(), String::new(), 0),
+            (format!("{line}{line}"), format!("{line}{line}"), 2),
+            (format!("{line}{PAIR}"), format!("{line}{line}"), 2),
+            (format!("{line}{}", &PAIR[..40]), line.clone(), 1),
+        ] {
+            std::fs::write(&path, before).unwrap();
+            let (mut log, pairs) = open_log(&path).unwrap();
+            assert_eq!(pairs.len(), count);
+            assert!(open_log(&path).unwrap_err().contains("in use"));
+            log.write_all(line.as_bytes()).unwrap();
+            drop(log);
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(text, format!("{after}{line}"));
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn tags_hold_any_text() {
+        assert_eq!(tag_value("plain"), "plain");
+        assert_eq!(tag_value("a \"quoted\"\nname"), "a 'quoted' name");
+        assert_eq!(tag_value(" \t"), "?");
+        assert_eq!(tag_value(&"ä".repeat(500)).chars().count(), 200);
+    }
 }

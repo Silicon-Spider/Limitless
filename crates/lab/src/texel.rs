@@ -61,7 +61,7 @@ fn predict(s: &Sample, w: &[[f64; 2]]) -> f64 {
 }
 
 /// Weighted mean squared error, and its gradient if wanted.
-fn loss(samples: &[Sample], w: &[[f64; 2]], scale: f64, mut gradient: Option<&mut Vector>) -> f64 {
+fn loss(samples: &[Sample], w: &[[f64; 2]], scale: f64, gradient: Option<&mut Vector>) -> f64 {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let chunk = samples.len().div_ceil(threads).max(1);
     let want = gradient.is_some();
@@ -101,7 +101,7 @@ fn loss(samples: &[Sample], w: &[[f64; 2]], scale: f64, mut gradient: Option<&mu
             .collect()
     });
     let total: f64 = parts.iter().map(|p| p.1).sum::<f64>().max(1e-9);
-    if let Some(g) = gradient.as_deref_mut() {
+    if let Some(g) = gradient {
         g.iter_mut().for_each(|v| *v = [0.0; 2]);
         for (_, _, part) in &parts {
             for (a, b) in g.iter_mut().zip(part) {

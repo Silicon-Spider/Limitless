@@ -16,6 +16,7 @@ use limitless::position::Position;
 use limitless::rng::Rng;
 use limitless::variants::{self, Variant};
 use limitless::zobrist;
+use std::collections::HashSet;
 
 /// Variants for everyday testing: balanced, not too drawish, and between them
 /// covering all kinds of pieces.
@@ -63,10 +64,16 @@ pub fn variant_set(text: &str) -> Result<Vec<&'static Variant>, String> {
         "all" => return Ok(variants::all().iter().collect()),
         list => list.split(',').collect(),
     };
-    codes
-        .into_iter()
-        .map(|c| variants::find(c.trim()).ok_or_else(|| format!("unknown variant {c:?}")))
-        .collect()
+    let mut set: Vec<&'static Variant> = Vec::new();
+    for c in codes {
+        let v = variants::find(c.trim()).ok_or_else(|| format!("unknown variant {c:?}"))?;
+        // It would be dealt the same openings twice.
+        if set.iter().any(|w| w.code == v.code) {
+            return Err(format!("variant {} is named twice", v.code));
+        }
+        set.push(v);
+    }
+    Ok(set)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,7 +83,8 @@ pub struct Opening {
 }
 
 impl Opening {
-    /// Plays the opening. Fails if a move is illegal.
+    /// Plays the opening. Fails if a move is illegal or if there is nothing left
+    /// to play.
     pub fn position(&self) -> Result<Position, String> {
         let v = variants::find(self.variant)
             .ok_or_else(|| format!("unknown variant {}", self.variant))?;
@@ -86,6 +94,10 @@ impl Opening {
                 .and_then(|m| pos.find_move(m))
                 .ok_or_else(|| format!("{}: illegal book move {text}", self.variant))?;
             pos.play(mv);
+        }
+        if pos.outcome().is_some() {
+            let moves = self.moves.join(" ");
+            return Err(format!("{}: the game is over after {moves}", self.variant));
         }
         Ok(pos)
     }
@@ -101,7 +113,8 @@ pub struct Book {
 
 impl Book {
     pub fn parse(text: &str) -> Result<Book, String> {
-        let mut openings = Vec::new();
+        let mut openings: Vec<Opening> = Vec::new();
+        let mut seen = HashSet::new();
         for (n, line) in text.lines().enumerate() {
             if line.starts_with('#') || line.trim().is_empty() {
                 continue;
@@ -109,9 +122,14 @@ impl Book {
             let (code, moves) = line.split_once('\t').unwrap_or((line, ""));
             let v = variants::find(code.trim())
                 .ok_or_else(|| format!("line {}: unknown variant {code:?}", n + 1))?;
+            let moves: Vec<String> = moves.split_whitespace().map(String::from).collect();
+            // Results of the same opening are not independent observations.
+            if !seen.insert((v.code, moves.clone())) {
+                return Err(format!("line {}: this opening occurs twice", n + 1));
+            }
             openings.push(Opening {
                 variant: v.code,
-                moves: moves.split_whitespace().map(String::from).collect(),
+                moves,
             });
         }
         if openings.is_empty() {
@@ -232,10 +250,20 @@ mod tests {
         assert!(b.openings.iter().all(|o| o.position().is_ok()));
         let b = Book::parse("Classical\t1,2>1,9").unwrap();
         assert!(b.openings[0].position().is_err());
+        let mate = "6,2>6,3 5,7>5,5 7,2>7,4 4,8>8,4";
+        let b = Book::parse(&format!("Chess\t{mate}\nClassical\t{mate}\n")).unwrap();
+        let refused = b.openings[0].position().err();
+        assert!(refused.unwrap().contains("is over"));
+        // The same moves are no mate on a board without edges.
+        assert!(b.openings[1].position().is_ok());
+        let twice = "Core\t1,2>1,3\nChess\t1,2>1,3\nCore\t1,2>1,3\n";
+        assert!(Book::parse(twice).unwrap_err().contains("line 3"));
         assert!(Schedule::new(&b, &variant_set("Core").unwrap(), 1).is_err());
         assert!(
             variant_set("core").unwrap().len() == 12 && variant_set("wide").unwrap().len() == 16
         );
         assert!(variant_set("bogus").is_err());
+        assert!(variant_set("Core, Chess").is_ok());
+        assert!(variant_set("Core,Chess,core").is_err());
     }
 }

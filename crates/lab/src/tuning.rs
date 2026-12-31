@@ -25,7 +25,7 @@ use crate::game::Pair;
 use crate::json::{Json, object};
 use crate::openings::Schedule;
 use crate::pool::{Next, Pool, Task, catch_interrupts, was_interrupted};
-use crate::run::{Common, engine_options};
+use crate::run::{Common, MachineLock, engine_options};
 use crate::stats::{NELO_SCALE, Z95};
 use limitless::rng::Rng;
 use std::collections::HashMap;
@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const FLAGS: &[&str] = &["pin", "resume", "no-adjudication"];
+pub const FLAGS: &[&str] = &["pin", "resume", "no-adjudication", "force"];
 
 /// A parameter as the engine reports it.
 #[derive(Clone, Debug, PartialEq)]
@@ -112,39 +112,115 @@ struct Setup {
     parameters: Vec<Parameter>,
     schedule: Schedule,
     out: PathBuf,
+    /// Continue what is in the folder already.
+    resume: bool,
+    /// Keeps other timed matches off the machine.
+    _lock: Option<MachineLock>,
 }
 
-fn prepare(args: &mut Args, kind: &str) -> Result<Setup, String> {
-    let common = Common::parse(args, "2+0.02")?;
+/// Creates the folder of a run together with a description of what is played
+/// there. If it exists, it has to be the same: results that were obtained with
+/// other values or openings must not get mixed in.
+fn claim_folder(out: &Path, manifest: &Json, resume: bool) -> Result<(), String> {
+    let path = out.join("manifest.json");
+    let shown = out.display();
+    if !path.exists() {
+        if resume {
+            return Err(format!("there is no run in {shown} that could be resumed"));
+        }
+        std::fs::create_dir_all(out).map_err(|e| format!("cannot create {shown}: {e}"))?;
+        return save(&path, manifest);
+    }
+    if !resume {
+        return Err(format!(
+            "{shown} contains a run already; use --resume to continue it"
+        ));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read manifest: {e}"))?;
+    let old = Json::parse(&text)?;
+    for (key, value) in manifest.as_obj().unwrap_or(&[]) {
+        let before = old.get(key).map(Json::compact).unwrap_or_default();
+        if before != value.compact() {
+            return Err(format!(
+                "cannot resume {shown}: {key} was {before} and is {} now",
+                value.compact()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `settings` are those options of the method that determine what is played.
+fn prepare(mut args: Args, kind: &str, settings: Json) -> Result<Setup, String> {
+    let common = Common::parse(&mut args, "2+0.02")?;
     let engine = args.text("engine").unwrap_or_else(|| "worktree".into());
     let pattern = args.text("params").unwrap_or_else(|| "search.*".into());
     let options = engine_options(args.all("option"))?;
-    let out = args
-        .text("out")
-        .unwrap_or_else(|| format!("runs/{kind}-{}", clock::stamp(clock::now())));
+    let (resume, force) = (args.flag("resume"), args.flag("force"));
+    let out = args.text("out");
+    args.finish()?;
+    if resume && out.is_none() {
+        return Err("--resume needs --out, the folder of the run to be continued".into());
+    }
+    let out =
+        PathBuf::from(out.unwrap_or_else(|| format!("runs/{kind}-{}", clock::stamp(clock::now()))));
+    let lock = match (common.game.control[0].is_timed(), force) {
+        (true, false) => Some(MachineLock::acquire()?),
+        _ => None,
+    };
     let binary = builder::resolve(&engine, "tune")?;
     let parameters = select(parameters_of(&binary.path)?, &pattern)?;
+    let schedule = Schedule::new(&common.book, &common.variants, common.seed)?;
+    let codes: Vec<&str> = common.variants.iter().map(|v| v.code).collect();
+    let described = parameters.iter().map(|p| {
+        let numbers = vec![p.default, p.min, p.max, p.step];
+        (p.name.clone(), Json::from(numbers))
+    });
+    let hash = builder::file_hash(Path::new(&binary.path))?;
+    let manifest = object([
+        ("format", 1u64.into()),
+        ("kind", kind.into()),
+        ("engine", format!("{hash:016x}").into()),
+        (
+            "options",
+            Json::Obj(
+                options
+                    .iter()
+                    .map(|(n, v)| (n.clone(), v.as_str().into()))
+                    .collect(),
+            ),
+        ),
+        ("control", common.game.control[0].to_string().into()),
+        ("adjudication", common.game.adjudication.describe().into()),
+        ("seed", common.seed.into()),
+        ("book_hash", format!("{:016x}", common.book.hash).into()),
+        ("variants", codes.into()),
+        ("settings", settings),
+        ("parameters", Json::Obj(described.collect())),
+    ]);
+    claim_folder(&out, &manifest, resume)?;
+    println!(
+        "{kind}: {} parameters of {}, {} on {} threads, seed {}\nWriting to {}\n",
+        parameters.len(),
+        binary.label,
+        common.game.control[0],
+        common.workers,
+        common.seed,
+        out.display()
+    );
     let engines = ["up", "down"].map(|name| EngineConfig {
         name: name.into(),
         path: binary.path.clone(),
         options: options.clone(),
     });
-    let schedule = Schedule::new(&common.book, &common.variants, common.seed)?;
-    std::fs::create_dir_all(&out).map_err(|e| format!("cannot create {out}: {e}"))?;
-    println!(
-        "{kind}: {} parameters of {}, {} on {} threads, seed {}\nWriting to {out}\n",
-        parameters.len(),
-        binary.label,
-        common.game.control[0],
-        common.workers,
-        common.seed
-    );
     Ok(Setup {
         common,
         engines,
         parameters,
         schedule,
-        out: PathBuf::from(out),
+        out,
+        resume,
+        _lock: lock,
     })
 }
 
@@ -287,9 +363,7 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     let scale: f64 = args.or("scale", 1.0)?;
     let threshold: f64 = args.or("threshold", 1.0)?;
     let pairs: u64 = args.or("pairs", 5000)?;
-    let s = prepare(&mut args, "factor")?;
-    let resume = args.flag("resume");
-    args.finish()?;
+    let s = prepare(args, "factor", object([("scale", scale.into())]))?;
     let n = s.parameters.len();
     let seed = s.common.seed;
 
@@ -309,7 +383,9 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     let mut regression = Regression::new(n);
     let log_path = s.out.join("outcomes.txt");
     let mut finished = std::collections::BTreeSet::new();
-    if resume && let Ok(text) = std::fs::read_to_string(&log_path) {
+    if s.resume
+        && let Ok(text) = std::fs::read_to_string(&log_path)
+    {
         for line in text.lines() {
             let Some((i, y)) = line.split_once(' ') else {
                 continue;
@@ -512,9 +588,8 @@ fn round_at(v: f64, u: f64, p: &Parameter) -> i64 {
 pub fn spsa(mut args: Args) -> Result<i32, String> {
     let pairs: u64 = args.or("pairs", 20_000)?;
     let r_end: f64 = args.or("r-end", 0.002)?;
-    let s = prepare(&mut args, "spsa")?;
-    let resume = args.flag("resume");
-    args.finish()?;
+    let settings = object([("pairs", pairs.into()), ("r_end", r_end.into())]);
+    let s = prepare(args, "spsa", settings)?;
     let n = s.parameters.len();
     let seed = s.common.seed;
     let gains = Gains::new(pairs);
@@ -524,7 +599,7 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
     let mut averaged = 0.0;
     let mut done = 0u64;
     let state_path = s.out.join("state.json");
-    if resume {
+    if s.resume {
         let text =
             std::fs::read_to_string(&state_path).map_err(|e| format!("cannot resume: {e}"))?;
         let j = Json::parse(&text)?;
@@ -766,6 +841,21 @@ pub fn apply(mut args: Args) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_is_only_continued_as_it_began() {
+        let dir = std::env::temp_dir().join(format!("lab-tuning-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let manifest = |seed: u64| object([("kind", "factor".into()), ("seed", seed.into())]);
+        assert!(claim_folder(&dir, &manifest(1), true).is_err());
+        claim_folder(&dir, &manifest(1), false).unwrap();
+        let again = claim_folder(&dir, &manifest(1), false).unwrap_err();
+        assert!(again.contains("--resume"), "{again}");
+        claim_folder(&dir, &manifest(1), true).unwrap();
+        let other = claim_folder(&dir, &manifest(2), true).unwrap_err();
+        assert!(other.contains("seed was 1 and is 2"), "{other}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0), "{a} against {b}");

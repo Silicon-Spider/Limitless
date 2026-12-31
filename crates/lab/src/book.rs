@@ -114,6 +114,11 @@ pub fn make(mut args: Args) -> Result<i32, String> {
     if recipe.plies.0 > recipe.plies.1 || recipe.sample == 0 {
         return Err("impossible recipe".into());
     }
+    if std::path::Path::new(&out).exists() {
+        return Err(format!(
+            "{out} exists. A book that has been used must not change; choose another name"
+        ));
+    }
 
     let results: Vec<Mutex<Vec<Vec<String>>>> =
         variants.iter().map(|_| Mutex::new(Vec::new())).collect();

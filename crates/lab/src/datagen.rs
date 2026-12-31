@@ -39,6 +39,12 @@ pub fn generate(mut args: Args) -> Result<i32, String> {
             .unwrap_or_else(|| format!("runs/data-{}", clock::stamp(clock::now()))),
     );
     args.finish()?;
+    if out.join("pairs.jsonl").exists() {
+        return Err(format!(
+            "{} contains games already; choose another folder",
+            out.display()
+        ));
+    }
     std::fs::create_dir_all(&out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
     let manifest = object([
         ("format", 1u64.into()),

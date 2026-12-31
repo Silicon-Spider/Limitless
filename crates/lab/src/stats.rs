@@ -143,18 +143,8 @@ impl Penta {
         self.0[half_points] += 1;
     }
 
-    pub fn merge(&mut self, other: &Penta) {
-        for (a, b) in self.0.iter_mut().zip(other.0) {
-            *a += b;
-        }
-    }
-
     pub fn pairs(&self) -> u64 {
         self.0.iter().sum()
-    }
-
-    pub fn games(&self) -> u64 {
-        2 * self.pairs()
     }
 
     /// Relative frequencies with empty buckets regularised, together with the

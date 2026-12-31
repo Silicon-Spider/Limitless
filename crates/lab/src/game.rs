@@ -5,7 +5,7 @@
 //! adjudication rule that trusts one side lets a change that merely inflates
 //! scores award itself wins.
 
-use crate::engine::{Engine, EngineError};
+use crate::engine::{Engine, EngineError, shorten};
 use crate::json::{Json, object};
 use crate::openings::Opening;
 use limitless::icn;
@@ -38,7 +38,8 @@ impl TimeControl {
         let seconds = |t: &str| {
             t.parse::<f64>()
                 .ok()
-                .filter(|v| v.is_finite() && *v >= 0.0)
+                // Nobody waits for more than a day.
+                .filter(|v| (0.0..=86_400.0).contains(v))
                 .map(Duration::from_secs_f64)
                 .ok_or_else(bad)
         };
@@ -359,19 +360,21 @@ impl Pair {
                 "1/2-1/2" => None,
                 other => return Err(format!("unknown result {other:?}")),
             };
+            let engine = |j: &Json, k: &str| {
+                let n = j.get(k).and_then(Json::as_u64).filter(|&n| n < 2);
+                n.map(|n| n as usize)
+                    .ok_or_else(|| format!("field {k:?} does not name an engine"))
+            };
             let fault = match g.get("fault") {
                 None => None,
                 Some(f) => Some(Fault {
-                    engine: f.get("engine").and_then(Json::as_u64).ok_or("bad fault")? as usize,
+                    engine: engine(f, "engine")?,
                     kind: FaultKind::parse(&text(f, "kind")?).ok_or("unknown kind of fault")?,
                     detail: text(f, "detail")?,
                 }),
             };
             games.push(Game {
-                white: g
-                    .get("white")
-                    .and_then(Json::as_u64)
-                    .ok_or("missing field \"white\"")? as usize,
+                white: engine(g, "white")?,
                 winner,
                 reason: text(g, "reason")?,
                 plies,
@@ -436,7 +439,7 @@ impl Consensus {
 /// Plays one game from an opening. `white` is the index of the engine that
 /// plays White. Returns `None` if `interrupted` is set in the meantime.
 pub fn play_game(
-    engines: &mut [Engine; 2],
+    engines: &mut [Engine<'_>; 2],
     opening: &Opening,
     white: usize,
     config: &GameConfig,
@@ -467,9 +470,9 @@ pub fn play_game(
     let mut consensus = Consensus::default();
     let a = &config.adjudication;
 
-    for engine in engines.iter_mut().enumerate() {
-        if let Err(e) = engine.1.new_game() {
-            return Some(game.end_with_fault(engine.0, e, Duration::ZERO));
+    for (i, engine) in engines.iter_mut().enumerate() {
+        if let Err(e) = engine.new_game() {
+            return game.end_with_fault(i, e);
         }
     }
 
@@ -562,7 +565,7 @@ pub fn play_game(
         };
         let reply = match engines[mover].go(&position, &limits, patience) {
             Ok(r) => r,
-            Err(e) => return Some(game.end_with_fault(mover, e, patience)),
+            Err(e) => return game.end_with_fault(mover, e),
         };
 
         // Clock.
@@ -584,7 +587,7 @@ pub fn play_game(
 
         // Move.
         let Some(mv) = icn::parse_move(&reply.best).and_then(|m| pos.find_move(m)) else {
-            let detail = format!("{:?} in {}", reply.best, pos.setup());
+            let detail = format!("{:?} in {}", shorten(&reply.best, 100), pos.setup());
             return Some(game.lost_by(mover, FaultKind::Illegal, detail));
         };
         let text = icn::write_move(&pos, mv);
@@ -629,17 +632,16 @@ impl Game {
         self
     }
 
-    fn end_with_fault(self, engine: usize, error: EngineError, patience: Duration) -> Game {
+    /// Ends a game in which an engine could not be used any more. `None` if that
+    /// is not the engine's fault.
+    fn end_with_fault(self, engine: usize, error: EngineError) -> Option<Game> {
         let kind = match error {
-            EngineError::Timeout => FaultKind::Silent,
+            EngineError::Interrupted => return None,
+            EngineError::Timeout(_) => FaultKind::Silent,
             EngineError::Protocol(_) => FaultKind::Illegal,
-            EngineError::Start(_) | EngineError::Crashed => FaultKind::Crash,
+            EngineError::Start(_) | EngineError::Crashed(_) => FaultKind::Crash,
         };
-        let detail = match kind {
-            FaultKind::Silent => format!("silent for {:.1} s", patience.as_secs_f64()),
-            _ => error.to_string(),
-        };
-        self.lost_by(engine, kind, detail)
+        Some(self.lost_by(engine, kind, error.to_string()))
     }
 }
 
@@ -665,7 +667,18 @@ mod tests {
             "movetime=0.25"
         );
         for bad in [
-            "", "10", "10+", "+1", "0+1", "nodes=x", "node=5", "a+b", "-1+1", "nan+1",
+            "",
+            "10",
+            "10+",
+            "+1",
+            "0+1",
+            "nodes=x",
+            "node=5",
+            "a+b",
+            "-1+1",
+            "nan+1",
+            "1e30+1",
+            "movetime=inf",
         ] {
             assert!(TimeControl::parse(bad).is_err(), "{bad}");
         }
@@ -735,6 +748,10 @@ mod tests {
         assert!(!text.contains('\n'));
         assert_eq!(Pair::from_json(&Json::parse(&text).unwrap()), Ok(pair));
         assert!(Pair::from_json(&Json::parse("{\"pair\":1}").unwrap()).is_err());
+        for damage in ["\"engine\":1", "\"white\":1"] {
+            let text = text.replace(damage, &damage.replace('1', "2"));
+            assert!(Pair::from_json(&Json::parse(&text).unwrap()).is_err());
+        }
     }
 
     #[test]

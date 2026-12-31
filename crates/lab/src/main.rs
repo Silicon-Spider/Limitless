@@ -51,10 +51,15 @@ Options of sprt and match:
   --no-adjudication      --max-plies <n>
   --scale-to-nps <n>     adapt the time control to the speed of this machine
   --shard <i>/<n>        play only every n-th pair, for use on several machines
+  --from <pair>          leave out the pairs before this one, to extend a test
   --name <text>  --out <dir>  --resume  --ledger <file>
   --self-test  --allow-equal  --force
 
-Exit codes: 0 pass or complete, 1 fail, 2 inconclusive, 3 void, 4 usage error.
+A part of a test (--shard, --from) needs --max-games and has no verdict of its
+own; `lab merge` finds it.
+
+Exit codes: 0 pass or complete, 1 fail, 2 inconclusive, 3 void, 4 usage error,
+130 interrupted (continue with --resume --out <dir>).
 ";
 
 fn main() {

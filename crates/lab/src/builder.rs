@@ -7,8 +7,11 @@
 //! existing binary, and testing against last week's engine takes no build at
 //! all the second time.
 
+use crate::engine::{HANDSHAKE_TIMEOUT, Process};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 /// A ready-to-run engine binary.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,14 +166,22 @@ pub struct Signature {
     pub variants: Vec<(String, u64)>,
 }
 
-/// Runs `<engine> bench <depth>`. Engines of other origin do not have it.
+/// Runs `<engine> bench <depth>`. Engines of other origin do not have it, and
+/// who knows what they do instead.
 pub fn signature(path: &str, depth: u32) -> Option<Signature> {
-    let text = output(Command::new(path).args(["bench", &depth.to_string()])).ok()?;
+    const MANY: usize = 1000;
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    let mut bench = Process::start(path, &["bench", &depth.to_string()], None, &NEVER).ok()?;
+    bench.close_input();
     let mut variants = Vec::new();
-    for line in text.lines() {
+    loop {
+        // There is a line for every variant, which takes a moment, not minutes.
+        let (_, line) = bench.line(Instant::now(), HANDSHAKE_TIMEOUT).ok()?;
         let words: Vec<&str> = line.split_whitespace().collect();
         match words[..] {
-            [code, nodes] => variants.push((code.to_string(), nodes.parse().ok()?)),
+            [code, nodes] if variants.len() < MANY => {
+                variants.push((code.to_string(), nodes.parse().ok()?));
+            }
             [total, "nodes", nps, "nps"] => {
                 return Some(Signature {
                     total: total.parse().ok()?,
@@ -181,5 +192,4 @@ pub fn signature(path: &str, depth: u32) -> Option<Signature> {
             _ => return None,
         }
     }
-    None
 }

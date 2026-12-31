@@ -46,56 +46,78 @@ pub struct Effort {
     pub ms: u64,
 }
 
+/// What the engines are called in reports.
+const NAMES: [&str; 2] = ["new", "base"];
+
 #[derive(Clone, Debug, Default)]
 pub struct Tally {
     pub total: Score,
     pub variants: BTreeMap<&'static str, Score>,
     pub reasons: BTreeMap<String, u64>,
-    /// Faults per engine.
+    /// Faults per engine in all pairs that were played, counted or not.
     pub faults: [BTreeMap<&'static str, u64>; 2],
-    /// Time losses per variant.
-    pub time_losses: BTreeMap<&'static str, u64>,
+    /// Games lost by exceeding the time, per variant and engine.
+    pub time_losses: BTreeMap<&'static str, [u64; 2]>,
     pub effort: [Effort; 2],
-    /// Pairs that do not count.
+    /// Pairs ruined by a fault.
     pub void_pairs: u64,
-    pub first_void: Option<String>,
+    /// The first of them, by number, and what happened.
+    pub first_void: Option<(u64, String)>,
+    /// Pairs that were played but are out of turn; see [`Count`].
+    pub out_of_turn: u64,
 }
 
 impl Tally {
-    pub fn add(&mut self, pair: &Pair) {
+    #[cfg(test)]
+    fn add(&mut self, pair: &Pair) {
+        self.note_faults(pair);
+        self.count(pair);
+    }
+
+    /// Records what went wrong in a pair. This is done for every pair as soon
+    /// as it is known: an engine that crashes is broken whether or not the pair
+    /// counts in the end.
+    fn note_faults(&mut self, pair: &Pair) {
         for f in pair.faults() {
             *self.faults[f.engine].entry(f.kind.name()).or_default() += 1;
-            if matches!(f.kind, FaultKind::TimeLoss | FaultKind::Silent) {
-                *self.time_losses.entry(pair.opening.variant).or_default() += 1;
-            }
-            if f.kind.voids() && self.first_void.is_none() {
-                self.first_void = Some(format!(
+            let first = self.first_void.as_ref().map_or(u64::MAX, |v| v.0);
+            if f.kind.voids() && pair.index < first {
+                let what = format!(
                     "pair {}, {}, engine {}: {}: {}",
                     pair.index,
                     pair.opening.variant,
-                    ["new", "base"][f.engine],
+                    NAMES[f.engine],
                     f.kind.name(),
                     f.detail
-                ));
+                );
+                self.first_void = Some((pair.index, what));
             }
         }
+        self.void_pairs += pair.score().is_none() as u64;
+    }
+
+    /// Adds the results of a pair.
+    fn count(&mut self, pair: &Pair) {
         let Some(half_points) = pair.score() else {
-            self.void_pairs += 1;
             return;
         };
+        for f in pair.faults() {
+            let losses = self.time_losses.entry(pair.opening.variant).or_default();
+            losses[f.engine] += 1;
+        }
         self.total.add(pair, half_points);
         self.variants
             .entry(pair.opening.variant)
             .or_default()
             .add(pair, half_points);
+        // After the opening, plies alternate between the engines. Not every
+        // variant begins with White.
+        let variant = limitless::variants::find(pair.opening.variant);
+        let black_begins = variant.is_some_and(|v| v.setup().turn == Color::Black);
+        let offset = pair.opening.moves.len() + black_begins as usize;
         for g in &pair.games {
             *self.reasons.entry(g.reason.clone()).or_default() += 1;
-            // After the opening, plies alternate between the engines.
-            let first = if pair.opening.moves.len() % 2 == 0 {
-                g.white
-            } else {
-                1 - g.white
-            };
+            let first = (g.white + offset) % 2;
             for (i, p) in g.plies.iter().enumerate() {
                 let e = &mut self.effort[(first + i) % 2];
                 e.moves += 1;
@@ -106,25 +128,47 @@ impl Tally {
         }
     }
 
-    pub fn pairs(&self) -> u64 {
-        self.total.penta.pairs()
+    /// How often each engine had to be given up on because it did not answer.
+    fn silent(&self) -> [u64; 2] {
+        let name = FaultKind::Silent.name();
+        [0, 1].map(|e| self.faults[e].get(name).copied().unwrap_or(0))
+    }
+
+    /// Whether something has happened that no further results can make up for.
+    pub fn is_broken(&self) -> bool {
+        self.first_void.is_some() || self.silent().iter().sum::<u64>() > 1
     }
 
     /// Why the results cannot be trusted, if they cannot.
     pub fn defect(&self) -> Option<String> {
-        if let Some(v) = &self.first_void {
-            return Some(format!("{} pairs were ruined, first {v}", self.void_pairs));
+        let who = |n: [u64; 2]| format!("({} {}, {} {})", NAMES[0], n[0], NAMES[1], n[1]);
+        if let Some((_, what)) = &self.first_void {
+            return Some(match self.void_pairs {
+                1 => format!("a pair was ruined: {what}"),
+                n => format!("{n} pairs were ruined, the first one: {what}"),
+            });
         }
-        let losses: u64 = self.time_losses.values().sum();
+        // One silent engine may be an accident, two are not.
+        if self.is_broken() {
+            let n = self.silent();
+            return Some(format!("no answer in {} games {}", n[0] + n[1], who(n)));
+        }
+        let sum = |a: [u64; 2], b: &[u64; 2]| [a[0] + b[0], a[1] + b[1]];
+        let losses = self.time_losses.values().fold([0; 2], sum);
+        let n = losses[0] + losses[1];
         let games = self.total.games();
         // Small samples may contain a stray hiccup.
-        if losses >= 5 && losses * 100 > games {
-            return Some(format!("{losses} time losses in {games} games"));
+        if n >= 5 && n * 100 > games {
+            return Some(format!("{n} time losses in {games} games {}", who(losses)));
         }
-        for (v, &n) in &self.time_losses {
+        for (v, &losses) in &self.time_losses {
+            let n = losses[0] + losses[1];
             let games = self.variants.get(v).map_or(0, Score::games);
             if n >= 5 && n * 100 > 3 * games {
-                return Some(format!("{n} time losses in {games} games of {v}"));
+                return Some(format!(
+                    "{n} time losses in {games} games of {v} {}",
+                    who(losses)
+                ));
             }
         }
         None
@@ -218,10 +262,17 @@ impl Tally {
                 .join(", ")
         };
         let _ = writeln!(w, "Ends   {}", list(&self.reasons));
-        for (name, f) in ["new", "base"].iter().zip(&self.faults) {
+        for (name, f) in NAMES.iter().zip(&self.faults) {
             for (kind, n) in f {
                 let _ = writeln!(w, "FAULT  {name}: {n} x {kind}");
             }
+        }
+        if self.out_of_turn > 0 {
+            let _ = writeln!(
+                w,
+                "Extra  finished pairs that do not count, because earlier ones are missing or have decided the test: {}",
+                self.out_of_turn
+            );
         }
         if self.variants.len() > 1 {
             let _ = writeln!(
@@ -302,6 +353,7 @@ impl Tally {
         let faults: u64 = self.faults.iter().flat_map(|f| f.values()).sum();
         fields.push(("faults".into(), faults.into()));
         fields.push(("void_pairs".into(), self.void_pairs.into()));
+        fields.push(("out_of_turn".into(), self.out_of_turn.into()));
         fields.push((
             "variants".into(),
             Json::Obj(
@@ -315,17 +367,97 @@ impl Tally {
     }
 }
 
+/// Counts the pairs of a run in the order of the schedule.
+///
+/// Pairs are played side by side and do not finish in the order in which they
+/// began; short games come in first. A sequential test that looks at results as
+/// they come in is a test of the quick ones, and what it decides depends on how
+/// busy the machine is. So a pair has to wait here until all earlier ones are
+/// in, and the test is over with the first one that carries it across a bound,
+/// no matter what else has been played by then. The outcome is the same as if
+/// the pairs had been played one after the other.
+#[derive(Clone, Debug)]
+pub struct Count {
+    test: Option<Sprt>,
+    pub tally: Tally,
+    verdict: Verdict,
+    /// Pairs that came in before an earlier one, by number.
+    early: BTreeMap<u64, Pair>,
+    /// Number of the pair whose turn it is, and distance to the next one.
+    next: u64,
+    step: u64,
+}
+
+impl Count {
+    /// Without a test every pair counts, in whatever order they come.
+    pub fn new(test: Option<Sprt>, first: u64, step: u64) -> Count {
+        Count {
+            test,
+            tally: Tally::default(),
+            verdict: Verdict::Running,
+            early: BTreeMap::new(),
+            next: first,
+            step,
+        }
+    }
+
+    pub fn add(&mut self, pair: Pair) {
+        self.tally.note_faults(&pair);
+        if self.test.is_none() {
+            self.tally.count(&pair);
+            return;
+        }
+        self.early.insert(pair.index, pair);
+        while self.verdict == Verdict::Running
+            && let Some(pair) = self.early.remove(&self.next)
+        {
+            self.next += self.step;
+            self.count(&pair);
+        }
+        self.tally.out_of_turn = self.early.len() as u64;
+    }
+
+    /// Counts the pairs that are still waiting. For runs that nobody is going to
+    /// complete: what is missing there was not left out because of its result.
+    pub fn close(&mut self) {
+        while self.verdict == Verdict::Running
+            && let Some((_, pair)) = self.early.pop_first()
+        {
+            self.count(&pair);
+        }
+        self.tally.out_of_turn = self.early.len() as u64;
+    }
+
+    fn count(&mut self, pair: &Pair) {
+        self.tally.count(pair);
+        if let Some(test) = &self.test {
+            self.verdict = test.verdict(&self.tally.total.penta);
+        }
+    }
+
+    /// Whether more games cannot change the outcome.
+    pub fn is_over(&self) -> bool {
+        self.verdict != Verdict::Running || self.tally.is_broken()
+    }
+
+    pub fn judgement(&self) -> Judgement {
+        Judgement::of(&self.tally, self.test.as_ref())
+    }
+}
+
 /// Final judgement of a run.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Judgement {
     Pass,
     Fail,
-    /// The budget ran out before either bound was reached.
+    /// The games ran out before either bound was reached.
     Inconclusive,
     /// Something went wrong; the numbers mean nothing.
     Void(String),
     /// A match without a hypothesis.
     Complete,
+    /// Somebody stopped the run before it was finished.
+    Interrupted,
 }
 
 impl Judgement {
@@ -348,6 +480,7 @@ impl Judgement {
             Judgement::Inconclusive => "inconclusive",
             Judgement::Void(_) => "void",
             Judgement::Complete => "complete",
+            Judgement::Interrupted => "interrupted",
         }
     }
 
@@ -357,6 +490,8 @@ impl Judgement {
             Judgement::Fail => 1,
             Judgement::Inconclusive => 2,
             Judgement::Void(_) => 3,
+            // What shells report for a program that was ended by Ctrl-C.
+            Judgement::Interrupted => 130,
         }
     }
 
@@ -371,7 +506,7 @@ impl Judgement {
                 "FAIL: the change is not an improvement within the bounds of the test.".into()
             }
             Judgement::Inconclusive => {
-                "INCONCLUSIVE: the budget ran out. This is not a pass. Continue the same run\n\
+                "INCONCLUSIVE: the games ran out. This is not a pass. Continue the same run\n\
                  with a larger --max-games, or accept that the effect is small."
                     .into()
             }
@@ -379,6 +514,9 @@ impl Judgement {
                 "VOID: {why}.\nFix the cause and run the test again; these numbers mean nothing."
             ),
             Judgement::Complete => "Match complete.".into(),
+            Judgement::Interrupted => {
+                "INTERRUPTED: the run is not finished. These numbers are not a result.".into()
+            }
         }
     }
 }
@@ -476,10 +614,131 @@ mod tests {
         for i in 0..20 {
             late.add(&pair(401 + i, "Palace", [2, 2], Some(FaultKind::TimeLoss)));
         }
-        assert!(matches!(
-            Judgement::of(&late, Some(&sprt)),
-            Judgement::Void(_)
-        ));
+        let Judgement::Void(why) = Judgement::of(&late, Some(&sprt)) else {
+            panic!("20 time losses in 40 games are too many");
+        };
+        assert_eq!(why, "21 time losses in 842 games (new 0, base 21)");
+        // An engine that has to be killed has a problem of another kind.
+        let mut silent = t.clone();
+        silent.add(&pair(400, "Core", [2, 2], Some(FaultKind::Silent)));
+        assert_eq!(Judgement::of(&silent, Some(&sprt)), Judgement::Pass);
+        assert!(!silent.is_broken());
+        silent.add(&pair(401, "Core", [2, 2], Some(FaultKind::Silent)));
+        assert!(silent.is_broken());
+        assert_eq!(
+            silent.defect().unwrap(),
+            "no answer in 2 games (new 0, base 2)"
+        );
+    }
+
+    /// The test must end where it would have ended had the pairs been played one
+    /// after the other.
+    #[test]
+    fn the_order_of_arrival_does_not_matter() {
+        let sprt = Sprt::new(Model::Normalized, 0.0, 60.0, 0.05, 0.05).unwrap();
+        let (mut decided, mut misled) = (0, 0);
+        for seed in 0..40 {
+            let mut rng = limitless::rng::Rng::new(seed);
+            let mut pairs: Vec<Pair> = (0..600)
+                .map(|i| {
+                    let points = [rng.below(3) as usize, rng.below(3) as usize];
+                    pair(i, "Core", points, None)
+                })
+                .collect();
+            // One pair after the other.
+            let mut expected = Tally::default();
+            let mut last = 0;
+            for p in &pairs {
+                expected.add(p);
+                last = p.index;
+                if sprt.verdict(&expected.total.penta) != Verdict::Running {
+                    decided += 1;
+                    break;
+                }
+            }
+            // Pairs that wait in a small room and leave it in random order.
+            let mut arrivals = Vec::new();
+            let mut room: Vec<Pair> = Vec::new();
+            pairs.reverse();
+            while !(pairs.is_empty() && room.is_empty()) {
+                while room.len() < 8
+                    && let Some(p) = pairs.pop()
+                {
+                    room.push(p);
+                }
+                arrivals.push(room.swap_remove(rng.below(room.len() as u64) as usize));
+            }
+            let mut count = Count::new(Some(sprt), 0, 1);
+            let mut hasty = Tally::default();
+            let mut over = 0;
+            for p in &arrivals {
+                count.add(p.clone());
+                over += count.is_over() as u64;
+                if sprt.verdict(&hasty.total.penta) == Verdict::Running {
+                    hasty.add(p);
+                }
+            }
+            assert_eq!(count.tally.total, expected.total);
+            assert_eq!(count.judgement(), Judgement::of(&expected, Some(&sprt)));
+            assert_eq!(count.tally.out_of_turn, 599 - last);
+            // It noticed as soon as the last pair that matters was in.
+            assert!(over <= 600 - last);
+            misled += (hasty.total != expected.total) as u32;
+        }
+        assert!(decided > 20 && misled > 10, "{decided} {misled}");
+    }
+
+    #[test]
+    fn gaps_are_waited_for_unless_nobody_will_fill_them() {
+        let sprt = Sprt::new(Model::Normalized, 0.0, 200.0, 0.05, 0.05).unwrap();
+        let mut count = Count::new(Some(sprt), 1, 3);
+        for i in [1, 4, 10, 13, 16, 19, 22, 25, 28, 31] {
+            count.add(pair(i, "Core", [2, 2], None));
+        }
+        assert_eq!((count.tally.total.games(), count.is_over()), (4, false));
+        assert_eq!(count.tally.out_of_turn, 8);
+        let mut closed = count.clone();
+        closed.close();
+        assert_eq!(closed.judgement(), Judgement::Pass);
+        assert!(closed.tally.total.games() > 4);
+        count.add(pair(7, "Core", [0, 0], None));
+        assert_eq!(count.tally.total.games() + 2 * count.tally.out_of_turn, 22);
+        // A crash is known at once, although its turn has not come.
+        let mut count = Count::new(Some(sprt), 0, 1);
+        count.add(pair(5, "Core", [2, 2], Some(FaultKind::Crash)));
+        assert!(count.is_over());
+        count.add(pair(3, "Core", [2, 2], Some(FaultKind::Illegal)));
+        let Judgement::Void(why) = count.judgement() else {
+            panic!("a crash and an illegal move");
+        };
+        let first = "2 pairs were ruined, the first one: pair 3, Core, engine base: illegal move";
+        assert!(why.starts_with(first), "{why}");
+        // Without a test there is nothing to wait for.
+        let mut count = Count::new(None, 0, 1);
+        count.add(pair(5, "Core", [2, 2], None));
+        assert_eq!(count.tally.total.games(), 2);
+        assert_eq!(count.judgement(), Judgement::Complete);
+    }
+
+    #[test]
+    fn effort_goes_to_the_engine_that_made_it() {
+        for (variant, moves) in [("Core", 0), ("Core", 1), ("Omega", 0), ("Omega", 1)] {
+            let mut p = pair(0, variant, [1, 1], None);
+            p.opening.moves = vec!["1,2>1,3".into(); moves];
+            // White's moves are the deep ones, and White is engine 0 here.
+            let black_begins = (variant == "Omega") as usize;
+            p.games.truncate(1);
+            for (i, ply) in p.games[0].plies.iter_mut().enumerate() {
+                let white_moves = (i + moves + black_begins).is_multiple_of(2);
+                ply.depth = if white_moves { 20 } else { 3 };
+            }
+            p.games.push(p.games[0].clone());
+            let mut t = Tally::default();
+            t.add(&p);
+            let depth = |e: Effort| e.depth as f64 / e.moves as f64;
+            let found = (depth(t.effort[0]), depth(t.effort[1]));
+            assert_eq!(found, (20.0, 3.0), "{variant} {moves}");
+        }
     }
 
     #[test]
