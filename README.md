@@ -45,6 +45,19 @@ Test a change in the working tree against the last commit:
 ./target/release/lab sprt --base HEAD
 ```
 
+## How strong is it?
+
+Compared with other engines, nobody knows yet. Compared with itself, in short games
+with a real clock (a few seconds per side, or 50 ms per move for the threads):
+
+| | Elo |
+|---|---|
+| Since the first complete version, before anything was tuned | +447 ± 88 |
+| Twice the time | +187 ± 44 |
+| Four threads instead of one | +205 ± 73 |
+
+[testing/ledger.jsonl](testing/ledger.jsonl) records every test, failed ones included.
+
 ## Documentation
 
 | | |

@@ -77,7 +77,7 @@ so both need to learn that there is a choice.
 |---|---|---|
 | Variants | All of `crates/limitless/src/variants.txt`: the whole list of the website, except | `4x4x4x4_Chess` and `5D_Chess`, where pieces move in their own way; `Omega_Squared`, `Omega_Cubed` and `Omega_Fourth`, which are too large |
 | Pieces | All types, royal queens included. Those that belong to nobody count as obstacles | Pieces of a third player |
-| Number of pieces | About 500 | More are accepted, but seen badly: four seconds are enough for depth 10 with 500 pieces and for depth 2 with 1000. With more than 5000 the engine exceeds its time |
+| Number of pieces | About 500, most of them pawns or obstacles | More are accepted and answered in time, but seen badly: with 1000 pieces a few seconds are enough for depth 1 to 5, with 2000 not even for that |
 | Turn order | White and Black alternate; either may begin | Anything else |
 | Ways to win | All five, in any combination and different for each side | |
 | Promotion | Any number of ranks, any types | |
@@ -116,7 +116,7 @@ measure what they do.
 
 The steps are large. In matches of 40 games in four variants, level 2 won every game
 against level 1, and level 3, with 50,000 positions or a quarter of a second per
-move, scored 39½ points against level 2.
+move, won every game against level 2.
 
 ### Limits of the platform
 
