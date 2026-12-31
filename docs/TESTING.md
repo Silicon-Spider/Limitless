@@ -226,7 +226,8 @@ them on machines with two physical cores, and twice as many on the smaller machi
 that private repositories get: 6,400 to 10,500 games of 12 seconds, one per core at a
 time, and waves that have begun are played to the end. If a machine breaks down, the
 test is void at first; *Re-run failed jobs* lets it continue where it was and repairs
-the result. That is no second chance for an engine that has crashed.
+the result. That is no second chance for an engine that has crashed. *Re-run all jobs*
+is refused, because GitHub deletes the games then, and a repetition would be one.
 
 ## Tuning
 
