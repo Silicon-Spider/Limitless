@@ -125,18 +125,19 @@ about 150 to 200 plies, so that is around 12 seconds per game. Changes that
 matter more in long games (time management, reductions, hash usage) deserve a
 second test at a longer time control, for example `--tc 20+0.2`.
 
-Leave the machine alone during timed tests, and let the number of games in
-parallel (`--concurrency`) not exceed the number of *physical* cores. Node limits
+Leave the machine alone during timed tests. By default the lab plays one game per
+*physical* core at a time (`--concurrency`); more would slow the engines down. Node limits
 (`--tc nodes=5000`) make games exactly repeatable and independent of the load,
 but do not notice that a change costs speed.
 
 ## Rules that keep results honest
 
 1. Decide the bounds before the test. Do not change them afterwards.
-2. Never stop a test because it looks good or bad, and never extend one because it
-   looks promising. The SPRT decides when it is over; that is what makes its error
-   rates true.
-3. Inconclusive is not a pass.
+2. Never stop a test because it looks good or bad. The SPRT decides when it is over;
+   that is what makes its error rates true. Once it has decided, more games do not
+   count.
+3. Inconclusive is not a pass. A test that ran out of games undecided may be
+   continued with the same bounds.
 4. If you test ten ideas that are worth nothing, the chance that at least one of
    them passes is 40%. Prefer ideas with a reason behind them, and test again what
    looks too good.
@@ -150,8 +151,9 @@ but do not notice that a change costs speed.
 
 ## Variants and openings
 
-`--variants core` (the default) plays a mix of 12 variants, `wide` 16, `all` every
-variant that is supported; a list of names works as well. Every block of the
+`--variants core` (the default) plays a mix of 12 variants, `wide` 16, `all` all 19
+that can be played as a game (the showcase Omega is a demonstration of a forced
+win); a list of names works as well. Every block of the
 schedule contains each variant equally often in random order, so the mix is
 balanced at any moment. Pairs are also *counted* in the order of the schedule, not
 in the order in which they finish, because short games are not typical games.
@@ -160,15 +162,15 @@ Openings come from a book, a text file with one opening per line. Which opening 
 played when, and who begins, follows from the seed and the number of the pair alone.
 The seed is a new one for every run and is written to its `manifest.json`; `--seed`
 sets it. So a test can be repeated exactly, split over machines and
-continued after an interruption. With node or depth limits an opening is never used
-twice, since that would only repeat the same games; such a run ends when the book
-is used up.
+continued after an interruption. With node or depth limits a match or SPRT never
+uses an opening twice, since that would only repeat the same games; such a run ends
+when the book is used up.
 
 `books/standard.txt` contains 1,000 openings for each variant. A book that has been
 used in tests must not be changed; make a new one instead:
 
 ```bash
-./target/release/lab book --out books/new.txt --per-variant 250 --seed 7
+./target/release/lab book --out books/new.txt --variants all --per-variant 1000 --seed 7
 ```
 
 ## Referee
@@ -176,10 +178,12 @@ used in tests must not be changed; make a new one instead:
 The lab keeps the clock itself, knows the rules, and ends games as
 infinitechess.org would. To save time it also ends games that are decided, but
 only if *both* engines have agreed about that for several moves: a change that
-merely makes the engine more optimistic must not award itself wins.
+merely makes the engine more optimistic must not award itself wins. Games are cut
+off after 400 plies (`--max-plies`) and count as draws then, unless both engines see
+the same side at least six pawns ahead.
 
-A time loss counts as a loss, and more than one in a hundred games makes the test
-void. A crash or an illegal move ruins the pair, and with it the test: an engine
+A time loss counts as a loss. When there are at least five and more than one in a
+hundred games (or three in a hundred of one variant), the test is void. A crash or an illegal move ruins the pair, and with it the test: an engine
 with a bug that strikes once in a thousand games would otherwise look a little
 weaker instead of broken. The same goes for an engine that twice does not answer at
 all.
@@ -210,15 +214,17 @@ it on fast ones, so that all of them search equally deep.
 The workflow *SPRT* (`.github/workflows/sprt.yml`) does all this on GitHub's
 runners; start it from the Actions tab. In a private repository runner minutes are
 limited and billed, and a test with the default settings takes about 800 to 1,200 of
-them: 6,400 to 10,500 games of 12 seconds, two at a time on each machine, and waves
-that have begun are played to the end.
+them on machines with two physical cores, and twice as many on the smaller machines
+that private repositories get: 6,400 to 10,500 games of 12 seconds, one per core at a
+time, and waves that have begun are played to the end.
 
 ## Tuning
 
-Parameters live in tables in the source (`parameters! { ... }` for search, time
-management and piece values; `weights! { ... }` for the evaluation). They are
-constants in normal builds. The lab builds a special version of the engine in
-which they are options.
+Parameters live in tables in the source: `parameters! { ... }` for search, time
+management and the values of pieces in exchanges, `weights! { ... }` for the
+evaluation. They are constants in normal builds. For tuning by playing, the lab
+builds a special version of the engine in which the former are options; the weights
+of the evaluation are fitted to games instead.
 
 ### Search parameters: factor matches
 
@@ -226,7 +232,8 @@ which they are options.
 ./target/release/lab factor --params "search.*" --pairs 8000 --tc nodes=4000
 ```
 
-In every pair, each parameter is raised for one side and lowered for the other,
+The default time control is 2+0.02, half of that of tests. In every pair, each
+parameter is raised for one side and lowered for the other,
 at random. A regression then finds the effect of every single one, as precisely
 as if the whole match had been about it alone. The result lists the effects with
 their error margins and proposes new values: a full step where the effect is clear,
@@ -260,8 +267,11 @@ overfitting. Then, as always:
 
 A better prediction is not yet a stronger engine.
 
-Games from ordinary tests can be used as training data, too: name their folders
-after `texel`.
+Games from ordinary tests can be used as training data, too: add their folders to
+the command, as in `lab texel runs/data-1 runs/<test>`.
+
+`datagen` and `texel` use the engine that the lab itself was built with. So run
+`cargo build --release` after changing the engine and before producing more games.
 
 ## Other checks
 
@@ -269,5 +279,5 @@ after `texel`.
 |---|---|
 | `limitless bench` | Node count (signature) and speed. A change that is not meant to affect play must leave the count alone. |
 | `cargo test` | Rules against infinitechess.org's, perft numbers, invariances of evaluation and search, statistics of the lab. |
-| `lab mates` | How well the engine mates a lone king with 38 different armies. Matches hardly ever test this, and on a board without edges it is difficult. |
+| `lab mates` | How well the engine mates a lone king with 34 different armies, some on boards of several sizes. Matches hardly ever test this, and on a board without edges it is difficult. Uses the engine that the lab was built with. |
 | `cargo run --release -p limitless --example speed` | Nanoseconds per call of the building blocks. |

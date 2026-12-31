@@ -109,8 +109,11 @@ arrival, Limitless tries to avoid it by design.
 ## Rules, notation and variants
 
 The rules are those of infinitechess.org, and the engine has to agree with them to
-the letter. That includes facts that look like code: which material counts as a draw,
-in which order endings are tested, how they are called.
+the letter. That includes facts that look like code, such as the order in which
+endings are tested and how they are called. Which material counts as a draw was found
+out by asking the rules code, as a black box, for its verdict on six million
+positions; the tables in `insufficient.rs` are the shortest description of the
+answers.
 
 The notation, ICN, was designed by Andreas Tsevas, whose
 [specification](https://github.com/tsevasa/infinite-chess-notation) is in the public
@@ -122,7 +125,7 @@ The arrangements are the work of their designers. The website names Andreas Tsev
 (Core, Space, Space Classic, Confined Classical), V. Reinhart (Chess on an Infinite
 Plane), Inaccessible Cardinal (Pawn Horde, Knightline), Clicktuck Suskriberz
 (Abundance), SexyLexi (Pawndard, Classical+) and cycy98 (Knighted Chess), and
-further people for the Omega showcases.
+further people for the Omega showcases. We have found no names for the others.
 
 The armies that `lab mates` sets against a lone king are those of the website's
 practice mode.

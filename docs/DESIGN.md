@@ -160,8 +160,8 @@ windows and a transposition table, as in any modern engine:
   there), adjusted by history, node type, checks and killers; one ply less when
   there is no move from the table.
 * **Extensions**: singular moves, and checks near the horizon.
-* **Quiescence**: captures and promotions that do not lose material, all replies to
-  a check.
+* **Quiescence**: captures and promotions that do not lose material, and quiet replies
+  to a check until one of them holds.
 
 What differs is calibration, because nodes have five to ten times as many moves:
 
@@ -187,7 +187,7 @@ for as long as it takes.
 `rules.rs`, `outcome.rs`, `insufficient.rs`, `attacks.rs`
 
 All rules follow infinitechess.org: win conditions (checkmate, capture of a king or
-of all kings, capture of everything), several or no kings, promotion ranks and
+of all kings, capture of everything, king of the hill), several or no kings, promotion ranks and
 pieces per side, world borders, the move rule, threefold repetition, and the list
 of material that counts as a draw. They were checked against the website's own code
 as a black box: legal moves in about a thousand random positions with all kinds of
@@ -196,7 +196,8 @@ starting positions.
 
 Every piece of the website is supported, including knightriders, huygens (which
 jump by prime numbers) and roses (which move in circles). Not supported are the 4D
-and 5D variants, which are played on a grid of separate boards.
+and 5D variants, which are played on a grid of separate boards. Three gigantic
+showcases (Omega Squared, Cubed and Fourth) are left out of the list of variants.
 
 ## Speaking to the engine
 
@@ -216,7 +217,7 @@ website's engine interface.
 
 ## Known limits, and ideas not yet tried
 
-* Coordinates beyond 2^59 are rejected.
+* Coordinates beyond 2^59 and positions with more than 60,000 pieces are rejected.
 * Quiet moves of huygens are generated only up to a fixed distance.
 * Exchange evaluation treats huygens and roses that are blocked at first as blocked
   for good.
