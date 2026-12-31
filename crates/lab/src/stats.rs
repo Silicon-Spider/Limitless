@@ -191,10 +191,17 @@ impl Penta {
         // times that of the pair average.
         let t = (mean - 0.5) / var.sqrt();
         let est = t / SQRT_2 * NELO_SCALE;
-        // To first order the standard error of t is 1/√n. (The exact value also
-        // depends on t itself, by about t²/4, which other testing tools ignore
-        // as well; keeping to the convention makes numbers comparable.)
-        let half = Z95 / n.sqrt() / SQRT_2 * NELO_SCALE;
+        // For small differences the standard error of t is 1/√n. For large ones
+        // the uncertainty of the standard deviation matters, too, and with it
+        // the skewness and the kurtosis of the distribution (delta method).
+        let central = |k: i32| -> f64 {
+            let terms = p.iter().zip(PAIR_SCORES);
+            terms.map(|(p, s)| p * (s - mean).powi(k)).sum()
+        };
+        let skewness = central(3) / var.powf(1.5);
+        let kurtosis = central(4) / (var * var);
+        let growth = (1.0 - t * skewness + t * t * (kurtosis - 1.0) / 4.0).max(0.0);
+        let half = Z95 * (growth / n).sqrt() / SQRT_2 * NELO_SCALE;
         (est - half, est, est + half)
     }
 
@@ -366,10 +373,24 @@ pub struct Sprt {
     pub beta: f64,
 }
 
+/// Largest bounds in normalised Elo.
+const WIDEST: f64 = 200.0;
+
+/// Typical variance of the average score of a pair, for estimates of what a test
+/// in logistic Elo will cost. Measured in matches over 16 variants.
+pub const PAIR_VARIANCE: f64 = 0.10;
+
 impl Sprt {
     pub fn new(model: Model, elo0: f64, elo1: f64, alpha: f64, beta: f64) -> Result<Sprt, String> {
         if !(elo0.is_finite() && elo1.is_finite()) || elo0 >= elo1 {
             return Err(format!("SPRT needs elo0 < elo1, got [{elo0}, {elo1}]"));
+        }
+        // Beyond about ±230 the likelihood cannot be maximised in this way any
+        // more, and the verdict would be nonsense.
+        if model == Model::Normalized && elo0.abs().max(elo1.abs()) > WIDEST {
+            return Err(format!(
+                "bounds in normalised Elo must lie between -{WIDEST} and {WIDEST}, got [{elo0}, {elo1}]"
+            ));
         }
         if !(alpha > 0.0 && beta > 0.0 && alpha + beta < 1.0) {
             return Err(format!(
@@ -505,6 +526,54 @@ mod tests {
         Sprt::new(model, elo0, elo1, 0.05, 0.05).unwrap()
     }
 
+    #[test]
+    fn absurd_bounds_are_refused() {
+        let new = |model, a, b| Sprt::new(model, a, b, 0.05, 0.05);
+        assert!(new(Model::Normalized, 0.0, 250.0).is_err());
+        assert!(new(Model::Normalized, -250.0, 0.0).is_err());
+        assert!(new(Model::Normalized, -200.0, 200.0).is_ok());
+        assert!(new(Model::Logistic, 0.0, 400.0).is_ok());
+        // At the edge of what is allowed, winning everything still passes.
+        let t = new(Model::Normalized, 0.0, 200.0).unwrap();
+        assert!(t.llr(&Penta([0, 0, 0, 0, 300])) > 100.0);
+        assert!(t.llr(&Penta([300, 0, 0, 0, 0])) < -100.0);
+    }
+
+    /// The margin of normalised Elo has to cover the truth in 95% of the cases,
+    /// also when one side is much stronger.
+    #[test]
+    fn margins_of_nelo_are_honest() {
+        let mut rng = limitless::rng::Rng::new(8);
+        // Shares of the five results, from level to one-sided.
+        for shares in [
+            [0.10, 0.20, 0.40, 0.20, 0.10],
+            [0.02, 0.05, 0.13, 0.30, 0.50],
+            [0.01, 0.02, 0.05, 0.12, 0.80],
+        ] {
+            let (mean, var) = moments(&shares);
+            let truth = (mean - 0.5) / var.sqrt() / SQRT_2 * NELO_SCALE;
+            let covered = (0..2000)
+                .filter(|_| {
+                    let mut p = Penta::default();
+                    for _ in 0..400 {
+                        let mut u = rng.unit();
+                        let k = shares.iter().position(|s| {
+                            u -= s;
+                            u < 0.0
+                        });
+                        p.add_pair(k.unwrap_or(4));
+                    }
+                    let (low, _, high) = p.nelo();
+                    low <= truth && truth <= high
+                })
+                .count();
+            assert!(
+                (1860..=1945).contains(&covered),
+                "{truth:.0}: {covered} of 2000"
+            );
+        }
+    }
+
     /// Reference values computed by an independent solver written from the
     /// published definitions. Columns: pair counts, bounds, LLR (normalised),
     /// LLR (logistic), Elo ± error, nElo ± error. The first four rows are also
@@ -534,7 +603,7 @@ mod tests {
                 3.389,
                 None,
                 (13.29, 6.76),
-                (19.01, 9.66),
+                (19.01, 9.68),
             ),
             (
                 [26, 149, 490, 254, 71],
@@ -542,7 +611,7 @@ mod tests {
                 4.227,
                 None,
                 (34.33, 9.53),
-                (55.50, 15.30),
+                (55.50, 15.47),
             ),
             (
                 [273, 234, 709, 259, 275],
@@ -558,7 +627,7 @@ mod tests {
                 0.9231,
                 Some(1.2418),
                 (13.58, 16.28),
-                (22.49, 26.92),
+                (22.49, 26.98),
             ),
             (
                 [40, 200, 520, 240, 60],
@@ -566,7 +635,7 @@ mod tests {
                 1.6109,
                 Some(2.3582),
                 (13.12, 9.29),
-                (20.90, 14.79),
+                (20.90, 14.81),
             ),
             (
                 [40, 200, 520, 240, 60],
@@ -574,7 +643,7 @@ mod tests {
                 2.0483,
                 Some(3.4503),
                 (13.12, 9.29),
-                (20.90, 14.79),
+                (20.90, 14.81),
             ),
             (
                 [300, 2500, 9000, 2700, 350],
@@ -857,7 +926,7 @@ mod tests {
             if p.0.iter().all(|&n| n > 0) {
                 let (lo, mid, hi) = p.nelo();
                 relative(mid, e("nelo"), 1e-9);
-                relative((hi - lo) / 2.0, e("nelo_err"), 1e-9);
+                relative((hi - lo) / 2.0, e("nelo_err_refined"), 1e-9);
             }
         }
     }

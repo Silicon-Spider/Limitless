@@ -26,7 +26,7 @@ use crate::json::{Json, object};
 use crate::openings::Schedule;
 use crate::pool::{Next, Pool, Task, catch_interrupts, was_interrupted};
 use crate::run::{Common, MachineLock, engine_options};
-use crate::stats::{NELO_SCALE, Z95};
+use crate::stats::{NELO_SCALE, Z95, normal_cdf};
 use limitless::rng::Rng;
 use std::collections::HashMap;
 use std::io::Write;
@@ -237,22 +237,50 @@ fn outcome(pair: &Pair) -> Option<f64> {
     pair.score().map(|half| half as f64 - 2.0)
 }
 
-fn check_faults(pair: &Pair, ruined: &mut u32) -> Result<(), String> {
-    if let Some(f) = pair.faults().find(|f| f.kind.voids()) {
-        *ruined += 1;
-        eprintln!(
-            "pair {} does not count: {}: {}",
-            pair.index,
-            f.kind.name(),
-            f.detail
-        );
-        if *ruined >= 5 {
-            return Err(
-                "too many ruined pairs; a parameter setting probably breaks the engine".into(),
+/// Whether the results can be trusted. Games that are lost on time say nothing
+/// about parameters, and an engine that crashes with some setting has a problem.
+#[derive(Default)]
+struct Health {
+    pairs: u64,
+    ruined: u32,
+    /// Games lost because an engine was too slow or did not answer at all.
+    late: u64,
+}
+
+impl Health {
+    /// Takes note of a finished pair. Returns how many of its games were lost on
+    /// time, or an error if it makes no sense to go on.
+    fn look_at(&mut self, pair: &Pair) -> Result<u64, String> {
+        self.pairs += 1;
+        let mut late = 0;
+        for f in pair.faults() {
+            if !f.kind.voids() {
+                late += 1;
+                continue;
+            }
+            self.ruined += 1;
+            eprintln!(
+                "pair {} does not count: {}: {}",
+                pair.index,
+                f.kind.name(),
+                f.detail
             );
+            if self.ruined >= 5 {
+                return Err(
+                    "too many ruined pairs; a parameter setting probably breaks the engine".into(),
+                );
+            }
         }
+        self.late += late;
+        Ok(late)
     }
-    Ok(())
+
+    /// Why the results are worthless, if they are. The limit is that of matches.
+    fn defect(&self) -> Option<String> {
+        let games = 2 * self.pairs;
+        (self.late >= 5 && self.late * 100 > games)
+            .then(|| format!("{} of {games} games were lost on time", self.late))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -352,13 +380,34 @@ impl Regression {
     }
 }
 
+/// Standard errors from which an effect is regarded as clear.
+const CLEAR: f64 = 2.6;
+
+/// A better value for a parameter, given the high and the low value that were
+/// compared and the difference between them in standard errors.
+///
+/// The comparison is between high and low, so no difference can mean that a
+/// parameter does nothing, but also that its present value is the best. A full
+/// step is therefore only taken if the effect is clear, and half a step if it is
+/// likely. Leaving out everything that is not significant would be too cautious:
+/// most real effects are small.
+fn proposal(default: i64, [high, low]: [i64; 2], z: f64, threshold: f64) -> Option<i64> {
+    let better = if z > 0.0 { high } else { low };
+    let way = better - default;
+    if z.abs() <= threshold || way == 0 {
+        None
+    } else if z.abs() > CLEAR {
+        Some(better)
+    } else {
+        // Half of it, but at least one.
+        Some(default + (way + way.signum()) / 2)
+    }
+}
+
 /// `lab factor`
 ///
-/// The values it proposes are those whose effect exceeds `threshold` standard
-/// errors. That is less than significance: a parameter that probably helps is
-/// worth including, because the bundle as a whole is tested afterwards, and
-/// leaving out half of the good ones costs more than taking in a few that do
-/// nothing.
+/// Values are proposed for parameters whose effect exceeds `threshold` standard
+/// errors, see [`proposal`]. The bundle as a whole is tested afterwards.
 pub fn factor(mut args: Args) -> Result<i32, String> {
     let scale: f64 = args.or("scale", 1.0)?;
     let threshold: f64 = args.or("threshold", 1.0)?;
@@ -366,6 +415,18 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     let s = prepare(args, "factor", object([("scale", scale.into())]))?;
     let n = s.parameters.len();
     let seed = s.common.seed;
+    let distinct = s.schedule.distinct_pairs();
+    if pairs > distinct && !s.common.game.control[0].is_timed() {
+        // Few parameters have few combinations, so the same engines would play
+        // the same games again.
+        if n < 8 {
+            return Err(format!(
+                "the book has only {distinct} different pairs. Without a clock and with so few \
+                 parameters, more would only repeat games; use a clock or a larger book"
+            ));
+        }
+        println!("Openings repeat after {distinct} pairs, with other parameters.\n");
+    }
 
     // Up and down values, at least one unit apart from the default and within
     // the allowed range.
@@ -382,18 +443,20 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
         .collect();
     let mut regression = Regression::new(n);
     let log_path = s.out.join("outcomes.txt");
+    let mut health = Health::default();
     let mut finished = std::collections::BTreeSet::new();
     if s.resume
         && let Ok(text) = std::fs::read_to_string(&log_path)
     {
+        // Number of the pair, result, games lost on time.
         for line in text.lines() {
-            let Some((i, y)) = line.split_once(' ') else {
-                continue;
-            };
-            if let (Ok(i), Ok(y)) = (i.parse::<u64>(), y.parse::<f64>())
-                && finished.insert(i)
+            let w: Vec<f64> = line.split(' ').filter_map(|w| w.parse().ok()).collect();
+            if let [i, y, late] = w[..]
+                && finished.insert(i as u64)
             {
-                regression.add(&signs(seed, i, n), y);
+                regression.add(&signs(seed, i as u64, n), y);
+                health.pairs += 1;
+                health.late += late as u64;
             }
         }
         println!("Resuming after {} pairs.", finished.len());
@@ -434,7 +497,6 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     catch_interrupts();
     let mut shown = Instant::now();
     let mut error = None;
-    let mut ruined = 0;
     Pool {
         engines: &s.engines,
         game: &s.common.game,
@@ -442,25 +504,36 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
         pin: s.common.pin,
     }
     .run(next, |pair| {
-        if let Err(e) = check_faults(&pair, &mut ruined) {
-            error = Some(e);
-            return Next::Abort;
-        }
+        let late = match health.look_at(&pair) {
+            Ok(late) => late,
+            Err(e) => {
+                error = Some(e);
+                return Next::Abort;
+            }
+        };
         if let Some(y) = outcome(&pair) {
             regression.add(&signs(seed, pair.index, n), y);
-            if let Err(e) = writeln!(log, "{} {y}", pair.index) {
+            if let Err(e) = writeln!(log, "{} {y} {late}", pair.index) {
                 error = Some(format!("cannot write the log: {e}"));
                 return Next::Abort;
             }
         }
         if shown.elapsed() > Duration::from_secs(20) {
             shown = Instant::now();
-            println!("{:>7} of {pairs} pairs", regression.count);
+            let note = match health.late {
+                0 => String::new(),
+                n => format!(", {n} games lost on time"),
+            };
+            println!("{:>7} of {pairs} pairs{note}", regression.count);
         }
         Next::Continue
     });
     if let Some(e) = error {
         return Err(e);
+    }
+    if let Some(defect) = health.defect() {
+        println!("\nVOID: {defect}. Use fewer games at a time or a slower time control.");
+        return Ok(3);
     }
     let Some(solution) = regression.solve() else {
         println!("Not enough pairs for {n} parameters yet.");
@@ -468,11 +541,8 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     };
 
     let unit = regression.nelo_unit();
-    println!("\nEffect of the higher setting against the lower one, in nElo with 95% margins,");
-    println!(
-        "from {} pairs. Two settings differ by twice the step.\n",
-        regression.count
-    );
+    println!("\nEffect of the high setting against the low one, in nElo with 95% margins,");
+    println!("from {} pairs.\n", regression.count);
     println!(
         "{:<30} {:>8} {:>8} {:>8} {:>16} {:>6}",
         "parameter", "current", "low", "high", "effect", "z"
@@ -491,7 +561,7 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
         let (b, se) = solution[i];
         let z = b / se;
         let (effect, margin) = (b * unit, Z95 * se * unit);
-        let mark = if z.abs() > 2.6 {
+        let mark = if z.abs() > CLEAR {
             "**"
         } else if z.abs() > 1.96 {
             "*"
@@ -502,10 +572,9 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
             "{:<30} {:>8} {:>8} {:>8} {effect:>+8.1} ± {margin:<5.1} {z:>+6.2} {mark}",
             p.name, p.default, values[i][1], values[i][0]
         );
-        let better = values[i][(b < 0.0) as usize];
         significant += (z.abs() > Z95) as usize;
-        if z.abs() > threshold && better as f64 != p.default {
-            bundle.push((p.name.clone(), Json::from(better as f64)));
+        if let Some(value) = proposal(p.default as i64, values[i], z, threshold) {
+            bundle.push((p.name.clone(), Json::from(value as f64)));
         }
         table.push(object([
             ("name", p.name.as_str().into()),
@@ -521,8 +590,9 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
         0.05 * n as f64
     );
     println!(
-        "{} change by more than {threshold} standard errors and are proposed.",
-        bundle.len()
+        "For {} new values are proposed; without any real effect it would be about {:.0}.",
+        bundle.len(),
+        2.0 * (1.0 - normal_cdf(threshold)) * n as f64
     );
     let result = object([
         ("pairs", regression.count.into()),
@@ -677,7 +747,7 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
     catch_interrupts();
     let mut shown = Instant::now();
     let mut error = None;
-    let mut ruined = 0;
+    let mut health = Health::default();
     let names: Vec<&str> = s.parameters.iter().map(|p| p.name.as_str()).collect();
     let state = |theta: &[f64], average: &[f64], averaged: f64, done: u64| {
         object([
@@ -696,7 +766,7 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
         pin: s.common.pin,
     }
     .run(next, |pair| {
-        if let Err(e) = check_faults(&pair, &mut ruined) {
+        if let Err(e) = health.look_at(&pair) {
             error = Some(e);
             return Next::Abort;
         }
@@ -733,6 +803,10 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
     }
     let theta = theta.into_inner();
     save(&state_path, &state(&theta, &average, averaged, done))?;
+    if let Some(defect) = health.defect() {
+        println!("\nVOID: {defect}. Use fewer games at a time or a slower time control.");
+        return Ok(3);
+    }
     let last = if averaged > 0.0 { &average } else { &theta };
     println!(
         "\n{:<30} {:>9} {:>9} {:>14}",
@@ -841,6 +915,18 @@ pub fn apply(mut args: Args) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proposals_are_cautious() {
+        let p = |z| proposal(100, [120, 80], z, 1.0);
+        assert_eq!((p(0.9), p(-0.9)), (None, None));
+        assert_eq!((p(1.5), p(-1.5)), (Some(110), Some(90)));
+        assert_eq!((p(3.0), p(-3.0)), (Some(120), Some(80)));
+        // Small steps are not lost in rounding, and limits are respected.
+        assert_eq!(proposal(3, [4, 2], 1.5, 1.0), Some(4));
+        assert_eq!(proposal(3, [4, 2], -1.5, 1.0), Some(2));
+        assert_eq!(proposal(0, [40, 0], -3.0, 1.0), None);
+    }
 
     #[test]
     fn a_run_is_only_continued_as_it_began() {

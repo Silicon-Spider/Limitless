@@ -144,7 +144,7 @@ fn plan(mut args: Args) -> Result<i32, String> {
     let test = bounds(&mut args)?;
     let seconds: f64 = args.or("seconds-per-game", 12.0)?;
     let slots: f64 = args.or("concurrency", 4.0)?;
-    let variance: f64 = args.or("pair-variance", 0.045)?;
+    let variance: f64 = args.or("pair-variance", stats::PAIR_VARIANCE)?;
     args.finish()?;
     println!(
         "true {:<5}  chance to pass   games    hours",
