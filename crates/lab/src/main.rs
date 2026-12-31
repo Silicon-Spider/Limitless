@@ -16,6 +16,7 @@ mod run;
 mod stats;
 mod tally;
 mod texel;
+mod tuning;
 
 use args::Args;
 
@@ -29,6 +30,9 @@ lab: strength testing and tuning for Limitless
   lab book  --out <file>                       Make an opening book
   lab datagen --games <n> [--nodes 1500]       Self-play games for tuning
   lab texel <run>... [--apply <weights.rs>]    Fit evaluation weights to games
+  lab factor [--params search.*] --pairs <n>   Effect of many parameters at once
+  lab spsa   [--params search.*] --pairs <n>   Tune parameters by gradient
+  lab apply <result.json>                      Write tuned values into the source
   lab stats <ll> <ld> <dd> <dw> <ww>           Statistics for pair counts
   lab plan  [--bounds 0,10]                    Cost of a test before running it
 
@@ -66,6 +70,9 @@ fn main() {
         "book" => book::make(Args::parse(words, &[])?),
         "datagen" => datagen::generate(Args::parse(words, &[])?),
         "texel" => texel::tune(Args::parse(words, &[])?),
+        "factor" => tuning::factor(Args::parse(words, tuning::FLAGS)?),
+        "spsa" => tuning::spsa(Args::parse(words, tuning::FLAGS)?),
+        "apply" => tuning::apply(Args::parse(words, &[])?),
         "stats" => statistics(Args::parse(words, &[])?),
         "plan" => plan(Args::parse(words, &[])?),
         other => Err(format!("unknown command {other:?}; see lab --help")),
