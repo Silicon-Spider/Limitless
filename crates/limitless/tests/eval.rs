@@ -165,3 +165,29 @@ fn every_feature_occurs() {
         }
     }
 }
+
+/// On a board without edges a lead is worth something only if it can become a
+/// mating force.
+#[test]
+fn leads_that_cannot_win_are_worth_little() {
+    let score = |icn: &str| Evaluator::new().evaluate(&Position::from_icn(icn).unwrap());
+    // A queen against a knight, without pawns: nothing to be had.
+    let queen = score("w (8|1) K0,0|Q5,5|k20,20|n22,23");
+    assert!((0..200).contains(&queen), "{queen}");
+    // A pawn that will become a second queen changes that, two change it more.
+    let pawn = score("w (8|1) K0,0|Q5,5|P1,2|k20,20|n22,23");
+    let pawns = score("w (8|1) K0,0|Q5,5|P1,2|P2,2|k20,20|n22,23");
+    assert!(
+        pawn > 2 * queen && pawns > pawn + 200,
+        "{queen} {pawn} {pawns}"
+    );
+    // Neither does a pawn that has nothing to promote to.
+    let useless = score("w (8|1) K0,0|Q5,5|P1,9|k20,20|n22,23");
+    assert!(useless < 200, "{useless}");
+    // The edges of a small board make up for the missing material.
+    let edges = score("w (8|1) 1,8,1,8 K1,1|Q5,5|k8,8|n6,7");
+    assert!(edges > 600, "{edges}");
+    // Plenty of material does not need any help.
+    let army = score("w (8|1) K0,0|Q5,5|Q6,6|R7,7|k20,25|n22,23");
+    assert!(army > 2000, "{army}");
+}

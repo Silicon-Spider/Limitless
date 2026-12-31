@@ -10,8 +10,9 @@
 //!
 //! * Games are held out as a whole. Positions of one game share its result, so
 //!   splitting by position would let the fit memorise games unnoticed.
-//! * Weights are pulled towards their current values, so those that the data
-//!   says little about stay where they are.
+//! * Weights are pulled towards their current values, as strongly as a Bayesian
+//!   would who expects each term to be off by a few tens of centipawns. Those
+//!   that the data says little about stay where they are.
 //! * A lower error is not a stronger engine. The result is a candidate for an
 //!   SPRT, nothing more.
 
@@ -128,6 +129,37 @@ fn likely_result(plies: &[Ply], scale: f64) -> f64 {
     } else {
         last.iter().sum::<f64>() / last.len() as f64
     }
+}
+
+/// How strongly each weight is pulled towards its starting value: the factor of
+/// the squared change in the loss.
+///
+/// The prior is about the *effect* of a term, that is weight times typical
+/// count, since weights of terms that occur ten times in a position and of
+/// terms that occur once are not comparable. Large weights may change more.
+/// Positions of one game share one result, so a game counts as two independent
+/// observations, not as one per position.
+fn pulls(samples: &[Sample], games: usize, start: &Vector, prior: f64, error: f64) -> Vector {
+    let mut squares = vec![(0.0, 0u64); COUNT];
+    for s in samples {
+        for &(i, n) in &s.counts {
+            let q = &mut squares[i as usize];
+            q.0 += (n as f64).powi(2);
+            q.1 += 1;
+        }
+    }
+    let observations = 2.0 * games as f64;
+    squares
+        .iter()
+        .zip(start)
+        .map(|(&(sum, n), w)| {
+            let typical = (sum / n.max(1) as f64).sqrt().max(1.0);
+            w.map(|v| {
+                let expected = prior / typical + 0.1 * v.abs();
+                error / (observations * expected * expected)
+            })
+        })
+        .collect()
 }
 
 struct Data {
@@ -283,7 +315,7 @@ fn to_vector(w: &Weights) -> Vector {
 pub fn tune(mut args: Args) -> Result<i32, String> {
     let blend: f64 = args.or("result-weight", 0.6)?;
     let epochs: usize = args.or("epochs", 400)?;
-    let pull: f64 = args.or("pull", 2e-7)?;
+    let prior: f64 = args.or("prior", 40.0)?;
     let rate: f64 = args.or("rate", 0.8)?;
     let per_game: usize = args.or("per-game", 16)?;
     let seed: u64 = args.or("seed", 1)?;
@@ -308,6 +340,8 @@ pub fn tune(mut args: Args) -> Result<i32, String> {
         before.0, before.1
     );
 
+    let pull = pulls(&data.training, data.games * 7 / 8, &start, prior, before.0);
+
     // Adam. Step sizes are in centipawns.
     let mut w = start.clone();
     let mut gradient = vec![[0.0; 2]; COUNT];
@@ -318,7 +352,7 @@ pub fn tune(mut args: Args) -> Result<i32, String> {
         let step = rate * (1.0 - 0.7 * epoch as f64 / epochs as f64);
         for i in 0..COUNT {
             for k in 0..2 {
-                let g = gradient[i][k] + 2.0 * pull * (w[i][k] - start[i][k]) / COUNT as f64;
+                let g = gradient[i][k] + 2.0 * pull[i][k] * (w[i][k] - start[i][k]);
                 m[i][k] = 0.9 * m[i][k] + 0.1 * g;
                 v[i][k] = 0.999 * v[i][k] + 0.001 * g * g;
                 let mh = m[i][k] / (1.0 - 0.9f64.powi(epoch as i32));
