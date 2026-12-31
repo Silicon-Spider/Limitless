@@ -32,8 +32,8 @@ Play from the command line (the engine speaks UCI, with moves as `x,y>x,y`):
 printf 'position variant Classical moves 5,2>5,4\ngo movetime 1000\n' | ./target/release/limitless
 ```
 
-See how fast it is on your machine, and its *signature*, which changes if and only
-if its play does:
+See how fast it is on your machine, and its *signature*, a count of nodes that
+changes when the way it plays does:
 
 ```bash
 ./target/release/limitless bench

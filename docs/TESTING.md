@@ -43,11 +43,13 @@ content of the engine's source, so testing against an old version costs nothing
 the second time.
 
 Before playing, the lab compares the *bench signatures* of the two engines, the
-number of nodes they need for a fixed set of positions. If the signatures are
-equal, both play exactly the same moves and there is nothing to test; for a pure
-speedup, compare the speed printed by `limitless bench` instead. If they differ
-only for some variants, it says so: a change to knightriders does not have to be
-tested in Classical, and `--variants` can restrict the test to where it matters.
+number of nodes they need for a fixed set of positions. If they are equal, both
+search the same tree, at least to the depth of the comparison, and there is probably
+nothing to test: compare the speed printed by `limitless bench` instead. A change to
+time management, or one that only acts at greater depths, does not show in the
+signature; use `--allow-equal` for those. If the signatures differ only for some
+variants, the lab says so: a change to knightriders does not have to be tested in
+Classical, and `--variants` can restrict the test to where it matters.
 
 ## What is measured
 
@@ -115,6 +117,9 @@ true nElo   chance to pass   games
 | A mature engine, small gains | `0,5` | about 26,000 |
 | Removing code: it must not be worse | `-10,0` or `-5,0` | as above |
 
+With the last kind of bounds, *pass* means "does no harm worth mentioning", not
+"is an improvement".
+
 The default time control is 4 s + 0.04 s per side. Games of infinite chess take
 about 150 to 200 plies, so that is around 12 seconds per game. Changes that
 matter more in long games (time management, reductions, hash usage) deserve a
@@ -137,7 +142,9 @@ but do not notice that a change costs speed.
    looks too good.
 5. The Elo estimate at the end of a passed test is too high on average, because
    tests stop at lucky moments. Measure progress between versions with a separate
-   match of fixed length: `lab match --base v1 --new HEAD --max-games 4000`.
+   match of fixed length: `lab match --base v1 --new HEAD --max-games 4000`. Every
+   run gets openings of its own, unless a `--seed` is given, so this really is a new
+   measurement.
 6. Record failures, too. `--ledger testing/ledger.jsonl` appends one line per
    finished test.
 
@@ -150,14 +157,15 @@ balanced at any moment. Pairs are also *counted* in the order of the schedule, n
 in the order in which they finish, because short games are not typical games.
 
 Openings come from a book, a text file with one opening per line. Which opening is
-played when, and who begins, follows from the seed (`--seed`) and the number of
-the pair alone. So a test can be repeated exactly, split over machines and
+played when, and who begins, follows from the seed and the number of the pair alone.
+The seed is a new one for every run and is written to its `manifest.json`; `--seed`
+sets it. So a test can be repeated exactly, split over machines and
 continued after an interruption. With node or depth limits an opening is never used
 twice, since that would only repeat the same games; such a run ends when the book
 is used up.
 
-`books/standard.txt` contains 250 openings for each of 16 variants. A book that has
-been used in tests must not be changed; make a new one instead:
+`books/standard.txt` contains 1,000 openings for each variant. A book that has been
+used in tests must not be changed; make a new one instead:
 
 ```bash
 ./target/release/lab book --out books/new.txt --per-variant 250 --seed 7
@@ -183,7 +191,7 @@ chance.
 ## Splitting a test over several machines
 
 `--shard 3/20` plays every twentieth pair, starting with the third. All shards of a
-test use the same seed, book and settings, and each plays a fixed number of games
+test use the same `--seed`, book and settings, and each plays a fixed number of games
 (`--max-games`). They are put together with
 
 ```bash
@@ -201,8 +209,9 @@ it on fast ones, so that all of them search equally deep.
 
 The workflow *SPRT* (`.github/workflows/sprt.yml`) does all this on GitHub's
 runners; start it from the Actions tab. In a private repository runner minutes are
-limited and billed, and a test with the default settings takes 600 to 1,100 of them
-(6,400 to 10,500 games of 12 seconds, two at a time on each machine).
+limited and billed, and a test with the default settings takes about 800 to 1,200 of
+them: 6,400 to 10,500 games of 12 seconds, two at a time on each machine, and waves
+that have begun are played to the end.
 
 ## Tuning
 
@@ -220,9 +229,11 @@ which they are options.
 In every pair, each parameter is raised for one side and lowered for the other,
 at random. A regression then finds the effect of every single one, as precisely
 as if the whole match had been about it alone. The result lists the effects with
-their error margins and proposes new values for those that matter. Write them into
-the source with `lab apply <folder>/result.json`, then confirm the whole set with
-one SPRT.
+their error margins and proposes new values: a full step where the effect is clear,
+half a step where it is likely. `--scale 2` doubles the steps, which makes effects
+easier to see while parameters are still far from their best values. Write the
+proposals into the source with `lab apply <folder>/result.json`, then confirm the
+whole set with one SPRT.
 
 `lab spsa` is the alternative for polishing many parameters over tens of thousands
 of games. It follows the gradient, so it can travel further, but it needs more
