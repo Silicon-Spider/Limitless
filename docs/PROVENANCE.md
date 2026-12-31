@@ -19,9 +19,11 @@ Work was split in two steps:
 1. **Notes.** The projects were studied and described in prose: which ideas they
    use, what their published test results say about them, which mistakes they
    report. The notes about Apeiron contain no code, no identifiers and none of the
-   tuned numbers of its search and evaluation. The notes about the website also contain what is needed to talk to it
-   and to agree with it: the fields of its engine messages, its numbers for pieces,
-   and the list of its practice positions.
+   tuned numbers of its search and evaluation. The notes about the website also
+   contain what is needed to talk to it and to agree with it: the fields of its engine
+   messages, its numbers for pieces, and the list of its practice positions. The notes
+   are not part of this repository. Its owner keeps them as `limitless-notes.tar.gz`,
+   SHA-256 `71e1ac863364f197476636a32efdde52477f0cfdd69e0b14384c61fd4941ebc6`.
 2. **Implementation.** The code here was written from those notes, from the
    projects' public documentation and from general literature, without the
    source of either project at hand.

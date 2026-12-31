@@ -237,21 +237,29 @@ evaluation. They are constants in normal builds. For tuning by playing, the lab
 builds a special version of the engine in which the former are options; the weights
 of the evaluation are fitted to games instead.
 
-### Search parameters: factor matches
+### Search and time parameters: factor matches
 
 ```bash
-./target/release/lab factor --params "search.*" --pairs 8000 --tc nodes=4000
+./target/release/lab factor --params "search.*,time.*" --pairs 4000 --scale 2 --node-clock 60
 ```
 
-The default time control is 2+0.02, half of that of tests. In every pair, each
-parameter is raised for one side and lowered for the other,
-at random. A regression then finds the effect of every single one, as precisely
-as if the whole match had been about it alone. The result lists the effects with
-their error margins and proposes new values: a full step where the effect is clear,
-half a step where it is likely. `--scale 2` doubles the steps, which makes effects
-easier to see while parameters are still far from their best values. Write the
-proposals into the source with `lab apply <folder>/result.json`, then confirm the
-whole set with one SPRT.
+In every pair, each parameter is raised for one side and lowered for the other, at
+random. A regression then finds the effect of every single one, as precisely as if
+the whole match had been about it alone. The result lists the effects with their
+error margins and proposes new values: a full step where the effect is clear, half a
+step where it is likely. `--scale 2` doubles the steps, which makes effects easier to
+see while parameters are still far from their best values. The default time control is
+2+0.02, half of that of tests. Write the proposals into the source with
+
+```bash
+./target/release/lab apply runs/<folder>/result.json
+```
+
+and confirm the whole set with one SPRT. The first match of this kind took three
+quarters of an hour on four cores, found 19 clear effects among 69 parameters, and
+was worth about 40 Elo. Repeat it from the new values until nothing stands out any
+more. If the default value of a parameter means "off", do not trust a proposal of half
+a step: it has never been played.
 
 `lab spsa` is the alternative for polishing many parameters over tens of thousands
 of games. It follows the gradient, so it can travel further, but it needs more
