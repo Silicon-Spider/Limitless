@@ -14,6 +14,7 @@ use crate::eval::Evaluator;
 use crate::icn::write_move;
 use crate::movegen::Breadth;
 use crate::position::{Move, Position};
+use crate::time::Instant;
 use crate::tt::Table;
 use clock::{Budget, Clock, Progress};
 use history::Histories;
@@ -22,7 +23,7 @@ use params::sp;
 use picker::{Picker, Purpose};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Longest line the search looks at.
 pub const MAX_PLY: usize = 120;
@@ -177,6 +178,11 @@ impl Worker {
         for f in &mut self.frames {
             *f = Frame::default();
         }
+        // The moves of the game count, too. The root adds its own check, so take
+        // that one off.
+        let (us, them) = (pos.turn(), pos.turn().other());
+        self.frames[PAD - 2].check_run = pos.check_run(us).saturating_sub(1);
+        self.frames[PAD - 1].check_run = pos.check_run(them);
         self.nodes = 0;
         self.next_poll = 0;
         self.published = 0;

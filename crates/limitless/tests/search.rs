@@ -204,3 +204,20 @@ fn self_play_in_all_variants() {
     }
     assert!(finished >= 4, "only {finished} games came to an end");
 }
+
+/// The search needs to know how long a side has been chased by checks, moves
+/// before its own tree included.
+#[test]
+fn consecutive_checks_are_counted() {
+    let mut pos = Position::from_icn("w K0,-30|Q0,0|k5,9|r30,30").unwrap();
+    let mut runs = Vec::new();
+    for m in [
+        "0,0>5,0", "5,9>6,9", "5,0>6,0", "6,9>7,9", "6,0>7,0", "7,9>8,9", "7,0>7,1",
+    ] {
+        let mv = pos.find_move(limitless::icn::parse_move(m).unwrap());
+        pos.play(mv.unwrap_or_else(|| panic!("{m} is legal")));
+        runs.push(pos.check_run(limitless::piece::Color::Black));
+    }
+    assert_eq!(runs, [1, 1, 2, 2, 3, 3, 0]);
+    assert_eq!(pos.check_run(limitless::piece::Color::White), 0);
+}

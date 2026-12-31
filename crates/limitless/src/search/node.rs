@@ -42,6 +42,9 @@ pub(super) struct Frame {
     /// The path so far equals the best line of the previous iteration.
     pub on_main_line: bool,
     was_null: bool,
+    /// How many times in a row the side to move here has been in check when it
+    /// was to move, this node included.
+    pub check_run: u16,
 }
 
 impl Default for Frame {
@@ -58,6 +61,7 @@ impl Default for Frame {
             cutoffs: 0,
             on_main_line: false,
             was_null: false,
+            check_run: 0,
         }
     }
 }
@@ -106,6 +110,13 @@ impl Search<'_> {
         self.w.stopped
     }
 
+    /// Keeps track of how long the side to move has been chased.
+    #[inline(always)]
+    fn count_check(&mut self, in_check: bool, ply: usize) {
+        let before = self.w.frames[ply + PAD - 2].check_run;
+        self.frame(ply).check_run = if in_check { before + 1 } else { 0 };
+    }
+
     fn draw_score(&self) -> i32 {
         // A tiny variation keeps the search from regarding all drawing lines as
         // the same, which would blind it to ways out of a repetition.
@@ -121,10 +132,17 @@ impl Search<'_> {
     }
 
     /// Static evaluation as the search uses it: corrected by experience, and
-    /// fading as the game drifts towards a draw by the move rule.
-    fn adjusted_eval(&self, raw: i32) -> i32 {
+    /// fading as the game drifts towards a draw by the move rule or by perpetual
+    /// check.
+    fn adjusted_eval(&self, raw: i32, ply: usize) -> i32 {
         let pos = &self.w.pos;
         let mut v = raw;
+        // On an open board a queen can give check for ever without repeating the
+        // position, so nothing but the length of the chase tells that it is one.
+        let run = self.w.frames[ply + PAD - 1].check_run as i32;
+        if v < 0 && run >= 3 {
+            v -= v * (run * sp::perpetual()).min(90) / 100;
+        }
         if let Some(limit) = pos.rules.move_rule {
             let clock = pos.state().clock.min(limit) as i32;
             v -= v * clock / (2 * limit.max(1) as i32);
@@ -212,7 +230,7 @@ impl Search<'_> {
             }
             if ply >= MAX_PLY {
                 let raw = self.raw_eval();
-                return self.adjusted_eval(raw);
+                return self.adjusted_eval(raw, ply);
             }
             // Even mate on the next move cannot improve on a shorter mate that
             // has already been found.
@@ -227,6 +245,7 @@ impl Search<'_> {
         let info = self.w.pos.check_info();
         let in_check = info.in_check();
         let forced = in_check && self.w.pos.rules.must_avoid_check(us);
+        self.count_check(in_check, ply);
         let excluded = self.frame(ply).excluded;
         let testing = !excluded.is_null();
         self.frame(ply + 1).killers = [Move::NULL; 2];
@@ -290,7 +309,7 @@ impl Search<'_> {
                     raw
                 }
             };
-            eval = self.adjusted_eval(raw);
+            eval = self.adjusted_eval(raw, ply);
             estimate = eval;
             // A search result is better than a guess, if it points the right way.
             if let Some(h) = hit
@@ -836,9 +855,10 @@ impl Search<'_> {
         let info = self.w.pos.check_info();
         let in_check = info.in_check();
         let forced = in_check && self.w.pos.rules.must_avoid_check(us);
+        self.count_check(in_check, ply);
         if ply >= MAX_PLY {
             let raw = self.raw_eval();
-            return self.adjusted_eval(raw);
+            return self.adjusted_eval(raw, ply);
         }
 
         let key = self.w.pos.key();
@@ -859,7 +879,7 @@ impl Search<'_> {
                 Some(h) if h.eval != NO_EVAL => h.eval,
                 _ => self.raw_eval(),
             };
-            let eval = self.adjusted_eval(raw);
+            let eval = self.adjusted_eval(raw, ply);
             best = eval;
             if let Some(h) = hit
                 && h.bound != Bound::None
@@ -986,7 +1006,7 @@ impl Search<'_> {
             // In check where it does not matter, and nothing to capture.
             raw = NO_EVAL;
             let v = self.raw_eval();
-            best = self.adjusted_eval(v);
+            best = self.adjusted_eval(v, ply);
         }
         self.ctx.table.store(
             key,

@@ -287,6 +287,9 @@ pub struct Position {
     rules_key: u64,
     /// The border is not just a formality.
     bounded: bool,
+    /// How many times in a row each side has been in check when it was to move,
+    /// up to and including its latest turn. Counted for moves actually played.
+    check_runs: [u16; 2],
     /// Centre of the initial position. Hashes and stored moves are relative to
     /// it, so that play does not depend on where on the plane the game is.
     origin: Square,
@@ -350,6 +353,7 @@ impl Position {
             promotions: [0, 1].map(|c| sensible_promotions(&setup.rules.promotion[c].kinds)),
             rules_key: zobrist::text(&format!("{:?}", setup.rules)),
             bounded: setup.rules.border != crate::rules::Border::NONE,
+            check_runs: [0; 2],
             origin,
         };
         for p in &setup.pieces {
@@ -883,6 +887,17 @@ impl Position {
         self.lost_rights.clear();
         let ids: Vec<Id> = self.on_board().collect();
         self.graph.rebuild(&ids);
+        let side = self.turn;
+        self.check_runs[side.index()] = if self.in_check(side) {
+            self.check_runs[side.index()].saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    /// How many times in a row `side` has been in check when it was to move.
+    pub fn check_run(&self, side: Color) -> u16 {
+        self.check_runs[side.index()]
     }
 
     // -- repetition ------------------------------------------------------------

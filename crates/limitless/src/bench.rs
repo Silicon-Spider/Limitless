@@ -15,8 +15,9 @@ use crate::movegen::Breadth;
 use crate::position::Position;
 use crate::rng::Rng;
 use crate::search::{Engine, Limits, Options};
+use crate::time::Instant;
 use crate::variants::{self, Variant};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const DEFAULT_DEPTH: i32 = 7;
 const POSITIONS: usize = 5;

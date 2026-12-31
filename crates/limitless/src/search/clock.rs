@@ -5,7 +5,8 @@
 //! increment for as long as it takes.
 
 use super::params::tp;
-use std::time::{Duration, Instant};
+use crate::time::Instant;
+use std::time::Duration;
 
 /// Clock situation of the side to move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

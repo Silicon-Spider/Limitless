@@ -18,6 +18,7 @@ use crate::piece::Color;
 use crate::position::Position;
 use crate::search::clock::Clock;
 use crate::search::{Engine, Limits, Options, Report, Verdict};
+use crate::time::Instant;
 use std::io::{BufRead, Write};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc;
@@ -200,7 +201,7 @@ impl Session {
                 .parse()
                 .map_err(|_| "perft needs a depth".into())
                 .map(|depth: u32| {
-                    let start = std::time::Instant::now();
+                    let start = Instant::now();
                     let n = perft(&mut self.pos, depth);
                     say(&format!(
                         "{n} nodes in {:.3} s",

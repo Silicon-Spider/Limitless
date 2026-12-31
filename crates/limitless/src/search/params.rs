@@ -69,6 +69,11 @@ parameters! {
         // Quiescence.
         delta_margin = 170, 60..=400, step 22;
 
+        // Drawing tendencies.
+        /// How much of a lead fades per check in a row that the side behind has
+        /// given, in percent.
+        perpetual = 0, 0..=30, step 3;
+
         // Correction history, weights in 1/128.
         corr_pawn = 72, 0..=200, step 12;
         corr_pieces = 64, 0..=200, step 12;
