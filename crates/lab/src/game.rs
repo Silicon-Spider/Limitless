@@ -209,6 +209,9 @@ pub struct Fault {
     pub detail: String,
 }
 
+/// Reason given for a game that was stopped for its length with no clear winner.
+pub const CUT_OFF: &str = "Maximum moves reached";
+
 /// One move with what the engine said about it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ply {
@@ -515,7 +518,7 @@ pub fn play_game(
             game.reason = if game.winner.is_some() {
                 "Max-ply adjudication".into()
             } else {
-                "Maximum moves reached".into()
+                CUT_OFF.into()
             };
             return Some(game);
         }

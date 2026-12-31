@@ -16,6 +16,7 @@
 //!   SPRT, nothing more.
 
 use crate::args::Args;
+use crate::game::{CUT_OFF, Ply};
 use crate::run::read_pairs;
 use limitless::eval::weights::{self, COUNT, S, Weights};
 use limitless::eval::{Evaluator, FULL_SCALE};
@@ -111,6 +112,24 @@ fn loss(samples: &[Sample], w: &[[f64; 2]], scale: f64, mut gradient: Option<&mu
     parts.iter().map(|p| p.0).sum::<f64>() / total
 }
 
+/// What a game that was stopped for its length would probably have ended in,
+/// judged by the last scores. Counting such games as draws would teach that
+/// winning positions that take long to win are worth nothing.
+fn likely_result(plies: &[Ply], scale: f64) -> f64 {
+    let last: Vec<f64> = plies
+        .iter()
+        .rev()
+        .take(8)
+        .filter_map(|p| p.cp)
+        .map(|cp| sigmoid(cp as f64, scale))
+        .collect();
+    if last.is_empty() {
+        0.5
+    } else {
+        last.iter().sum::<f64>() / last.len() as f64
+    }
+}
+
 struct Data {
     training: Vec<Sample>,
     validation: Vec<Sample>,
@@ -145,6 +164,7 @@ fn load(
                 let result = match game.winner {
                     Some(Color::White) => 1.0,
                     Some(_) => 0.0,
+                    None if game.reason == CUT_OFF => likely_result(&game.plies, scale),
                     None => 0.5,
                 };
                 let mut pos: Position = pair.opening.position()?;

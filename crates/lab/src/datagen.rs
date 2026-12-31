@@ -8,7 +8,7 @@
 
 use crate::args::Args;
 use crate::clock;
-use crate::game::{Game, Pair, Ply};
+use crate::game::{CUT_OFF, Game, Pair, Ply};
 use crate::json::object;
 use crate::openings::{Opening, variant_set};
 use crate::pool::{catch_interrupts, was_interrupted};
@@ -148,7 +148,7 @@ fn play(
     let mut game = Game {
         white: 0,
         winner: None,
-        reason: "Maximum moves reached".into(),
+        reason: CUT_OFF.into(),
         plies: Vec::new(),
         fault: None,
     };

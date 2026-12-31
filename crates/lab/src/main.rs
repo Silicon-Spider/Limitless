@@ -10,6 +10,7 @@ mod datagen;
 mod engine;
 mod game;
 mod json;
+mod mates;
 mod openings;
 mod pool;
 mod run;
@@ -29,6 +30,7 @@ lab: strength testing and tuning for Limitless
   lab export <run>... --out games.json         Games for infinitechess.org's validator
   lab book  --out <file>                       Make an opening book
   lab datagen --games <n> [--nodes 1500]       Self-play games for tuning
+  lab mates [--nodes 10000] [--starts 4]       How well does the engine mate a lone king?
   lab texel <run>... [--apply <weights.rs>]    Fit evaluation weights to games
   lab factor [--params search.*] --pairs <n>   Effect of many parameters at once
   lab spsa   [--params search.*] --pairs <n>   Tune parameters by gradient
@@ -69,6 +71,7 @@ fn main() {
         "export" => run::export(Args::parse(words, &[])?),
         "book" => book::make(Args::parse(words, &[])?),
         "datagen" => datagen::generate(Args::parse(words, &[])?),
+        "mates" => mates::run(Args::parse(words, &[])?),
         "texel" => texel::tune(Args::parse(words, &[])?),
         "factor" => tuning::factor(Args::parse(words, tuning::FLAGS)?),
         "spsa" => tuning::spsa(Args::parse(words, tuning::FLAGS)?),
