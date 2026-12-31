@@ -141,8 +141,10 @@ Two things come on top:
   within a window of 13 by 13 squares, without stepping into an attack, and counts
   the squares it can reach. A rook on the next rank halves the number, a second one
   on the other side leaves a corridor, and a border, a pair of bishops or a hawk
-  count for exactly what they take away. The fewer squares, the better for the
-  hunter. No knowledge about particular endings is needed.
+  count for exactly what they take away. The fewer squares, and the closer the
+  hunters, the better. This covers all kinds of armies without knowing any of them;
+  the only special case is a bishop with knights near the corner of a board, where
+  the right corner is what counts.
 
 ## Search
 
@@ -220,5 +222,5 @@ website's engine interface.
   for good.
 * There is no neural network. The feature counts of the evaluation would be a
   natural input for a small one.
-* Mating with king and minor pieces only is unreliable; `lab mates` shows how
-  unreliable.
+* Armies without a queen or two rooks do not always manage to mate in the open;
+  `lab mates` shows which ones.
