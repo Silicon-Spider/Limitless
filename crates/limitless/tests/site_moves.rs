@@ -4,6 +4,9 @@
 //! win conditions, several royals and special rights. For each, it lists every
 //! legal move with a destination in the window [-8, 8]², as decided by the
 //! site. (Pawns that promote were only offered a queen.)
+//!
+//! `legal_moves.txt` contains bounded positions with their complete lists of
+//! legal moves.
 
 use limitless::geometry::Square;
 use limitless::graph::Id;
@@ -22,6 +25,22 @@ fn cases() -> impl Iterator<Item = (&'static str, BTreeSet<&'static str>)> {
         .map(|l| {
             let (icn, moves) = l.split_once('\t').unwrap();
             (icn, moves.split_whitespace().collect())
+        })
+}
+
+/// Bounded positions with all their legal moves.
+fn bounded_cases() -> impl Iterator<Item = (&'static str, BTreeSet<String>)> {
+    include_str!("data/legal_moves.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| {
+            let (icn, groups) = l.split_once('\t').unwrap();
+            let mut moves = BTreeSet::new();
+            for group in groups.split(';').filter(|g| !g.is_empty()) {
+                let (from, targets) = group.split_once('>').unwrap();
+                moves.extend(targets.split(' ').map(|to| format!("{from}>{to}")));
+            }
+            (icn, moves)
         })
 }
 
@@ -125,6 +144,30 @@ fn generated_moves_agree_with_the_site() {
     );
 }
 
+/// On a bounded board the list of moves can be compared as a whole.
+#[test]
+fn complete_move_lists_agree() {
+    let (mut positions, mut total) = (0, 0);
+    for (icn, expected) in bounded_cases() {
+        let mut pos = Position::from_icn(icn).unwrap();
+        for breadth in [Breadth::Complete, Breadth::Wide, Breadth::Narrow] {
+            let moves = pos.legal_candidates(breadth);
+            let got: BTreeSet<String> = moves.iter().map(|&m| write_move(&pos, m)).collect();
+            assert_eq!(got.len(), moves.len(), "{icn}: a move is listed twice");
+            let extra: Vec<_> = got.difference(&expected).collect();
+            assert!(extra.is_empty(), "{icn}: {breadth:?} has illegal {extra:?}");
+            if breadth == Breadth::Complete {
+                let missing: Vec<_> = expected.difference(&got).collect();
+                assert!(missing.is_empty(), "{icn}: misses {missing:?}");
+            }
+        }
+        assert_eq!(pos.has_legal_move(), !expected.is_empty(), "{icn}");
+        positions += 1;
+        total += expected.len();
+    }
+    assert_eq!((positions, total), (420, 20171));
+}
+
 /// Sliders may have legal moves outside the recorded window only.
 fn far_moves_possible(pos: &Position) -> bool {
     pos.pieces(pos.turn())
@@ -160,13 +203,24 @@ fn make_and_unmake_are_inverse() {
 #[test]
 fn check_prediction_is_exact() {
     let mut checks = 0;
-    for (icn, _) in cases() {
+    let bounded = bounded_cases().map(|(icn, _)| icn);
+    // A hawk and a huygen that discover check by jumping over the king.
+    let jumps = [
+        "w (8|1) checkmate K0,-9|R-5,0|HA-2,0|k0,0|p9,9",
+        "w (8|1) checkmate K0,-9|R-5,0|HU-3,0|k0,0|p9,9",
+    ];
+    for icn in cases().map(|(icn, _)| icn).chain(bounded).chain(jumps) {
         let mut pos = Position::from_icn(icn).unwrap();
         if pos.in_check(pos.turn().other()) {
             continue; // cannot arise in a game that is played for checkmate
         }
         let info = pos.check_info();
-        for mv in pos.legal_candidates(Breadth::Wide) {
+        let breadth = if pos.is_bounded() {
+            Breadth::Complete
+        } else {
+            Breadth::Wide
+        };
+        for mv in pos.legal_candidates(breadth) {
             let predicted = pos.gives_check(mv, &info);
             pos.make(mv);
             let actual = pos.in_check(pos.turn());
@@ -178,7 +232,7 @@ fn check_prediction_is_exact() {
         }
     }
     assert!(
-        checks > 300,
+        checks > 2000,
         "only {checks} checks among the test positions"
     );
 }

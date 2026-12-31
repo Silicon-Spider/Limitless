@@ -149,3 +149,36 @@ fn tactical_middlegames() {
         &[46, 2079, 89_890, 3_894_594],
     );
 }
+
+/// The start positions of the variants of infinitechess.org.
+#[test]
+fn variants() {
+    let mut variants = 0;
+    for line in include_str!("data/variant_perft.txt").lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('\t');
+        let (name, counts, icn) = (
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+            fields.next().unwrap(),
+        );
+        let mut pos = Position::from_icn(icn).unwrap();
+        for (i, count) in counts.split(' ').enumerate() {
+            let count: u64 = count.parse().unwrap();
+            if count > 2_500_000 {
+                break;
+            }
+            assert_eq!(
+                perft(&mut pos, i as u32 + 1),
+                count,
+                "{name} depth {}",
+                i + 1
+            );
+        }
+        pos.validate().unwrap();
+        variants += 1;
+    }
+    assert_eq!(variants, 20);
+}

@@ -297,11 +297,8 @@ impl Position {
             return !self.is_square_attacked(mv.to, us.other(), mv.id);
         }
         for pin in &info.pins[..] {
-            if pin.id == mv.id {
-                let axis = pin.axis as usize;
-                if line_key(axis, mv.to) != line_key(axis, self.node(mv.id).at) {
-                    return false;
-                }
+            if pin.id == mv.id && !self.still_shields(pin, mv.to) {
+                return false;
             }
         }
         match info.checkers[..] {

@@ -323,6 +323,8 @@ impl Position {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Shield {
     pub id: Id,
+    pub royal: Id,
+    pub slider: Id,
     pub axis: u8,
 }
 
@@ -332,9 +334,10 @@ pub struct Shield {
 pub struct CheckInfo {
     /// Enemy pieces giving check.
     pub checkers: Few<Id, 8>,
-    /// Own pieces that may only move along a line without exposing a royal.
+    /// Own pieces that must stay between a royal and a slider.
     pub pins: Few<Shield, 16>,
-    /// Own pieces that give a discovered check when they leave a line.
+    /// Own pieces that give a discovered check unless they stay between a royal
+    /// and a slider.
     pub discoverers: Few<Shield, 16>,
     /// The checked royal (the only royal, or the first of several in check).
     pub royal: Id,
@@ -394,6 +397,8 @@ impl Position {
                 } else if p.is(us) && self.slider_behind(first, dir, them) {
                     complete &= info.pins.push(Shield {
                         id: first,
+                        royal,
+                        slider: self.graph.next(first, dir),
                         axis: axis as u8,
                     });
                 }
@@ -438,6 +443,8 @@ impl Position {
                 {
                     let shield = Shield {
                         id: first,
+                        royal,
+                        slider: self.graph.next(first, dir),
                         axis: (dir / 2) as u8,
                     };
                     info.irregular_checks |= !info.discoverers.push(shield);
@@ -462,18 +469,18 @@ impl Position {
     /// Whether a legal move attacks an enemy royal, directly or by discovery.
     pub fn gives_check(&mut self, mv: Move, info: &CheckInfo) -> bool {
         let us = self.turn();
-        if info.irregular_checks || matches!(mv.kind, MoveKind::EnPassant | MoveKind::Castle) {
+        if info.irregular_checks
+            || matches!(mv.kind, MoveKind::EnPassant | MoveKind::Castle)
+            || matches!(mv.promo, Some(Kind::Huygen | Kind::Rose))
+        {
             self.make(mv);
             let check = self.in_check(us.other());
             self.unmake();
             return check;
         }
         for shield in &info.discoverers[..] {
-            if shield.id == mv.id {
-                let axis = shield.axis as usize;
-                if line_key(axis, mv.to) != line_key(axis, self.node(mv.id).at) {
-                    return true;
-                }
+            if shield.id == mv.id && !self.still_shields(shield, mv.to) {
+                return true;
             }
         }
         let kind = mv.promo.unwrap_or(self.kind(mv.id));
@@ -507,6 +514,15 @@ impl Position {
                 (along(axis, self.node(nearest).at) - t).abs() >= (along(axis, mv.to) - t).abs()
             }
         })
+    }
+
+    /// Whether a shielding piece still does its job after moving to `to`. Staying
+    /// on the line is not enough: a hawk or a huygen can jump along it over the
+    /// royal or over the slider.
+    #[inline(always)]
+    pub(crate) fn still_shields(&self, shield: &Shield, to: Square) -> bool {
+        let (royal, slider) = (self.node(shield.royal).at, self.node(shield.slider).at);
+        to == slider || Self::is_between(shield.axis as usize, royal, slider, to)
     }
 
     /// Whether `s` lies strictly between two squares that share a line of
