@@ -36,17 +36,20 @@ lab: strength testing and tuning for Limitless
   lab spsa   [--params search.*] --pairs <n>   Tune parameters by gradient
   lab apply <result.json>                      Write tuned values into the source
   lab stats <ll> <ld> <dd> <dw> <ww>           Statistics for pair counts
-  lab plan  [--bounds 0,10]                    Cost of a test before running it
+  lab plan  [--bounds 0,10] [--concurrency 4] [--seconds-per-game 12]
+                                               Cost of a test before running it
 
 An <engine> is a binary, a git revision (built and cached automatically), or
 `worktree` for the current state of the source, which is the default for --new.
+book, datagen, mates and texel use the engine that this program was built with.
 
 Options of sprt and match:
   --tc 4+0.04 | nodes=20000 | movetime=0.1 | depth=8     --base-tc for time odds
   --bounds 0,10  --model normalized|logistic  --alpha 0.05  --beta 0.05
   --max-games <n>        give up after this many (sprt: verdict inconclusive)
   --variants core|wide|all|<code>,<code>...    --book <file>   --seed <n>
-  --concurrency <n>      --pin                 --margin <ms>
+  --concurrency <n>      games at a time; default: one per physical core
+  --pin                  --margin <ms>
   --option name=value    for both engines; --new-option, --base-option for one
   --no-adjudication      --max-plies <n>
   --scale-to-nps <n>     adapt the time control to the speed of this machine
@@ -146,6 +149,7 @@ fn plan(mut args: Args) -> Result<i32, String> {
     let slots: f64 = args.or("concurrency", 4.0)?;
     let variance: f64 = args.or("pair-variance", stats::PAIR_VARIANCE)?;
     args.finish()?;
+    println!("Hours are for {slots} games at a time of {seconds} seconds each.\n");
     println!(
         "true {:<5}  chance to pass   games    hours",
         test.model.unit()

@@ -740,7 +740,7 @@ fn tests_of_nothing_are_refused() {
     run("a", "copy", "--base-tc nodes=50", "odds").expect(0, &[]);
     // Another binary that searches the same tree.
     room.engine("b", &["bench:Chess=10,Core=20", "seed:1"]);
-    run("b", "a", "", "no").expect(4, &["the same tree to depth 6 (bench 30)"]);
+    run("b", "a", "", "no").expect(4, &["the same tree to depth 7 (bench 30)"]);
     run("b", "a", "--allow-equal", "equal").expect(0, &["Match complete."]);
     // One that differs only in some variants, and one without a benchmark.
     room.engine("c", &["bench:Chess=10,Core=21"]);

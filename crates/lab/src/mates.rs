@@ -279,7 +279,7 @@ pub fn run(mut args: Args) -> Result<i32, String> {
     println!("total {mated}/{total} at {nodes} nodes per move");
     if let Some(path) = out {
         let report = object([
-            ("engine", limitless::protocol::version().into()),
+            ("engine", crate::builder::built_in_engine().into()),
             ("nodes", nodes.into()),
             ("defender_nodes", defender.into()),
             ("seed", seed.into()),

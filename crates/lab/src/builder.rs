@@ -6,6 +6,10 @@
 //! engine sources, so commits that only touch documentation or tools reuse the
 //! existing binary, and testing against last week's engine takes no build at
 //! all the second time.
+//!
+//! With the same compiler the same revision gives the same binary, byte for byte,
+//! wherever it is built. That is how the parts of a test that were played on
+//! several machines are recognised as belonging together.
 
 use crate::engine::{HANDSHAKE_TIMEOUT, Process};
 use crate::run::claim;
@@ -14,6 +18,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
+
+/// File name of the engine.
+const PROGRAM: &str = if cfg!(windows) {
+    "limitless.exe"
+} else {
+    "limitless"
+};
 
 /// A ready-to-run engine binary.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,13 +103,14 @@ pub fn resolve(spec: &str, features: &str) -> Result<Binary, String> {
     ])
     .map_err(|_| format!("{spec:?} is neither a file nor a git revision"))?;
     let short = commit[..10].to_string();
-    let mut key = String::new();
+    // Another compiler makes another engine.
+    let mut key = output(Command::new("rustc").arg("-vV"))?;
     for path in ["crates/limitless", "Cargo.toml", "Cargo.lock"] {
         key.push_str(&git(&["rev-parse", &format!("{commit}:{path}")]).unwrap_or_default());
     }
     let key = limitless::zobrist::text(&key);
     let dir = root.join(format!("runs/bin/{key:016x}{suffix}"));
-    let cached = dir.join("limitless");
+    let cached = dir.join(PROGRAM);
     let binary = Binary {
         path: cached.to_string_lossy().into_owned(),
         label: short.clone(),
@@ -162,16 +174,20 @@ fn build(source: &Path, target: &Path, label: &str, features: &str) -> Result<Pa
             "limitless",
         ])
         .env("CARGO_TARGET_DIR", target)
-        .env("LIMITLESS_COMMIT", label);
+        .env("LIMITLESS_COMMIT", label)
+        // Debug information contains the path of the source, which is a different
+        // one for every build.
+        .env("CARGO_PROFILE_RELEASE_DEBUG", "false")
+        .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
     if !features.is_empty() {
         command.args(["--features", features]);
     }
     output(&mut command)?;
-    Ok(target.join("release/limitless"))
+    Ok(target.join("release").join(PROGRAM))
 }
 
 fn install(built: &Path, dir: &Path) -> Result<String, String> {
-    let to = dir.join("limitless");
+    let to = dir.join(PROGRAM);
     let error = |e: std::io::Error| format!("cannot install {}: {e}", to.display());
     std::fs::create_dir_all(dir).map_err(error)?;
     // Write under another name first, so that nobody runs half a file.
@@ -188,6 +204,13 @@ pub fn file_hash(path: &Path) -> Result<u64, String> {
     Ok(bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3)
     }))
+}
+
+/// Describes the engine that this program itself was built with. The version
+/// alone says little, but the signature stands in the messages of commits.
+pub fn built_in_engine() -> String {
+    let nodes = limitless::bench::run(limitless::bench::DEFAULT_DEPTH, |_| {}).nodes();
+    format!("{} (bench {nodes})", limitless::protocol::version())
 }
 
 /// Node counts of the engine's own benchmark.

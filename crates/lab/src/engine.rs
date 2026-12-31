@@ -10,6 +10,7 @@
 //! Engines must not outlive the match either. One that hangs and stays behind
 //! takes a processor away from all later tests.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +24,7 @@ pub struct EngineConfig {
     /// Short name for reports.
     pub name: String,
     pub path: String,
-    /// Options sent before every game, in order.
+    /// Options sent once, after the engine has been started, in order.
     pub options: Vec<(String, String)>,
 }
 
@@ -117,10 +118,35 @@ pub struct Process<'a> {
     broken: bool,
 }
 
-/// Restricts a process to one processor core. Best effort.
-fn pin(pid: u32, core: usize) {
+/// Numbers of the processors in the order in which they should be given work,
+/// from the lists of processors that share a core with each of them. Two on the
+/// same core slow each other down, and on many machines these are neighbours, so
+/// every core gets one game before any gets a second one.
+fn best_order(siblings: impl Iterator<Item = String>) -> Vec<usize> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut order: Vec<(usize, usize)> = siblings
+        .enumerate()
+        .map(|(number, core)| {
+            let n = seen.entry(core).or_default();
+            *n += 1;
+            (*n, number)
+        })
+        .collect();
+    order.sort();
+    order.into_iter().map(|(_, number)| number).collect()
+}
+
+/// Restricts a process to one processor, for the `nth` game at a time. Best
+/// effort.
+fn pin(pid: u32, nth: usize) {
     #[cfg(target_os = "linux")]
     {
+        let siblings = |i: usize| {
+            let folder = format!("/sys/devices/system/cpu/cpu{i}/topology");
+            std::fs::read_to_string(format!("{folder}/thread_siblings_list")).ok()
+        };
+        let order = best_order((0..).map_while(siblings));
+        let core = order.get(nth).copied().unwrap_or(nth);
         unsafe extern "C" {
             fn sched_setaffinity(pid: i32, size: usize, mask: *const u64) -> i32;
         }
@@ -133,7 +159,7 @@ fn pin(pid: u32, core: usize) {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = (pid, core);
+    let _ = (pid, nth);
 }
 
 /// Arranges that signals end an engine when they should, and only then.
@@ -765,6 +791,17 @@ done"#,
             assert!(Cp(extreme).cp().abs() < Mate(extreme).cp().abs());
             assert!(Mate(extreme).cp().abs() <= 30_000);
         }
+    }
+
+    #[test]
+    fn games_do_not_share_a_core_if_there_is_another_one() {
+        let order = |list: &str| best_order(list.split(' ').map(String::from));
+        // Virtual machines, ordinary ones, and those without shared cores.
+        assert_eq!(order("0-1 0-1 2-3 2-3"), [0, 2, 1, 3]);
+        assert_eq!(order("0,3 1,4 2,5 0,3 1,4 2,5"), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(order("0 1 2"), [0, 1, 2]);
+        // Some processors have cores of two kinds.
+        assert_eq!(order("0-1 0-1 2 3"), [0, 2, 3, 1]);
     }
 
     #[test]

@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_BOOK: &str = "books/standard.txt";
 /// Benchmark depth for telling engines apart. Deep enough to reach most of the
 /// search, quick enough not to be in the way.
-const SIGNATURE_DEPTH: u32 = 6;
+const SIGNATURE_DEPTH: u32 = 7;
 
 pub const SPRT_FLAGS: &[&str] = &[
     "pin",
@@ -55,6 +55,21 @@ pub struct Common {
     pub seed_given: bool,
     pub workers: usize,
     pub pin: bool,
+}
+
+/// Number of processor cores. Two threads that share one slow each other down,
+/// so timed games must not use both.
+fn physical_cores() -> usize {
+    let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let siblings = |i: usize| {
+        let folder = format!("/sys/devices/system/cpu/cpu{i}/topology");
+        std::fs::read_to_string(format!("{folder}/thread_siblings_list")).ok()
+    };
+    let cores: BTreeSet<String> = (0..).map_while(siblings).collect();
+    match cores.len() {
+        0 => logical, // not Linux
+        n => n.min(logical),
+    }
 }
 
 /// The seed for a run that nobody has given one: another one every time, because
@@ -99,7 +114,6 @@ impl Common {
                 1u64 << 53
             ));
         }
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let book_path = args.text("book").unwrap_or_else(|| DEFAULT_BOOK.into());
         let book = Book::load(&book_path)?;
         let variants = variant_set(&args.text("variants").unwrap_or_else(|| "core".into()))?;
@@ -120,7 +134,7 @@ impl Common {
             variants,
             seed,
             seed_given: given.is_some(),
-            workers: args.or("concurrency", cores)?.max(1),
+            workers: args.or("concurrency", physical_cores())?.max(1),
             pin: args.flag("pin"),
         })
     }
@@ -562,8 +576,12 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
 
     // The run directory.
     let started = clock::now();
-    let dir =
-        PathBuf::from(out.unwrap_or_else(|| format!("runs/{}-{name}", clock::stamp(started))));
+    let dir = PathBuf::from(out.unwrap_or_else(|| {
+        // The name may contain anything, but the folder will be typed in a shell.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        let folder = name.replace(|c| !plain(c), "-");
+        format!("runs/{}-{folder}", clock::stamp(started))
+    }));
     let requested: Vec<String> = common
         .game
         .control
@@ -725,7 +743,7 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
     let planned = max_games.map_or(likely as u64, |g| g / 2);
     if timed && planned > distinct {
         println!(
-            "Openings repeat after {distinct} pairs, and the later ones tell less than the test \n\
+            "Openings repeat after {distinct} pairs, and the later ones tell less than the test\n\
              assumes. Consider a larger book."
         );
     }
@@ -814,9 +832,10 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
     } else {
         count.judgement()
     };
+    // First of all save it: printing fails if nobody reads the output any more.
+    save_result(&dir, tally, own_test.as_ref(), &judgement)?;
     println!("\n{}", tally.report(own_test.as_ref()));
     println!("{}", judgement.explain(own_test.as_ref()));
-    save_result(&dir, tally, own_test.as_ref(), &judgement)?;
     if judgement == Judgement::Interrupted {
         println!("Add this to the command: --resume --out {}", dir.display());
     } else if part && judgement == Judgement::Complete {

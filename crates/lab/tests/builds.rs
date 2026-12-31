@@ -204,7 +204,7 @@ fn two_programs_do_not_build_at_once() {
     r.edit(&[wait]);
     r.commit("patient");
     let other = format!(
-        "(\"$LAB\" match --new HEAD~2 --base HEAD~1 {CHESS} --max-games 4 --out other \
+        "(\"$LAB\" match --new HEAD~2 --base HEAD~1 {CHESS} --max-games 4 --seed 1 --out other \
          >other.txt 2>&1; echo $? >other.code) &"
     );
     let environment = "export ROOM=\"$PWD\" PATH=\"$PWD/bin:$PATH\"";

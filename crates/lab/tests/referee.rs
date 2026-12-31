@@ -357,6 +357,16 @@ fn a_game_is_drawn_when_both_engines_say_so() {
         // It would have been over sooner if nothing had happened.
         assert!(account.total.plies > 8 * 100);
     }
+    // One of them comes to this opinion late, and has to keep it for a while.
+    room.engine("new", &["random", "score:cp 5@from=70", "score:cp 50"]);
+    room.engine("base", &["random", "seed:1", "score:cp 0"]);
+    room.lab(&format!("{run} --out late")).expect(0, &[]);
+    let account = examine(&room, "late", |_, _| None);
+    let level = account
+        .ends
+        .iter()
+        .filter(|((_, r, _), _)| r.ends_with("(draw)"));
+    assert!(level.map(|(_, n)| n).sum::<u64>() > 3, "{account:?}");
 }
 
 /// The numbers in the report, in the result for programs and in the ledger are

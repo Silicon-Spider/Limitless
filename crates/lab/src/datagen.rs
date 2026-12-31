@@ -50,7 +50,7 @@ pub fn generate(mut args: Args) -> Result<i32, String> {
         ("format", 1u64.into()),
         ("name", "datagen".into()),
         ("created", clock::iso(clock::now()).into()),
-        ("engine", limitless::protocol::version().into()),
+        ("engine", crate::builder::built_in_engine().into()),
         ("nodes", nodes.into()),
         ("seed", seed.into()),
         (

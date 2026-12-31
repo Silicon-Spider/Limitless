@@ -207,7 +207,7 @@ pub fn make(mut args: Args) -> Result<i32, String> {
     let _ = writeln!(
         text,
         "# with engine {}. Never edit or regenerate a book in use; make a new one.",
-        limitless::protocol::version()
+        crate::builder::built_in_engine()
     );
     let mut total = 0;
     for (v, list) in variants.iter().zip(results) {

@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 /// The second one means nothing.
 const TUNABLE: &str = "tunable:lose/40/0/100/20,idle/50/0/100/20";
 
-const GAME: &str = "--book book.txt --variants Chess --tc nodes=1 --engine engine --params *";
+const GAME: &str =
+    "--book book.txt --variants Chess --tc nodes=1 --seed 1 --engine engine --params *";
 
 fn values(room: &Room, run: &str) -> BTreeMap<String, f64> {
     let result = room.json(&format!("{run}/result.json"));

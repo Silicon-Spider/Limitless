@@ -17,6 +17,8 @@
 //!                    and the end of the input counts as `quit`
 //! game=<n>           only in the n-th game of this process
 //! move=<n>           only at its own n-th move of a game
+//! from=<n>           only from its n-th move on; of several habits of the same
+//!                    kind, the first one shows that is due
 //! opening=<a>/<b>    only in games that begin with these moves
 //! once=<file>        only if the file does not exist; creates it
 //! ```
@@ -81,7 +83,7 @@ const KNOWN: [&str; 20] = [
     "hang", "exit", "crash", "panic", "close", "wait", "flood", "chatter", "noise", "stderr",
     "run", "illegal", "say", "score", "random", "lose", "seed", "bench", "log", "tunable",
 ];
-const CONDITIONS: [&str; 5] = ["on", "game", "move", "opening", "once"];
+const CONDITIONS: [&str; 6] = ["on", "game", "move", "from", "opening", "once"];
 
 #[derive(Clone, Debug, Default)]
 struct Habit {
@@ -224,6 +226,7 @@ impl Fake {
         get("on").unwrap_or("go") == command
             && same("game", self.games)
             && same("move", self.moves)
+            && get("from").is_none_or(|v| v.parse().is_ok_and(|n: u64| self.moves >= n))
             && get("opening").is_none_or(begins)
             // Last, because asking creates the file.
             && get("once").is_none_or(|f| std::fs::File::create_new(f).is_ok())
