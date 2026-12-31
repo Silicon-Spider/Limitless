@@ -61,7 +61,13 @@ pub fn variant_set(text: &str) -> Result<Vec<&'static Variant>, String> {
     let codes: Vec<&str> = match text {
         "core" => CORE.to_vec(),
         "wide" => WIDE.to_vec(),
-        "all" => return Ok(variants::all().iter().collect()),
+        // Omega is a demonstration of a forced win and not a game to be played.
+        "all" => {
+            return Ok(variants::all()
+                .iter()
+                .filter(|v| v.code != "Omega")
+                .collect());
+        }
         list => list.split(',').collect(),
     };
     let mut set: Vec<&'static Variant> = Vec::new();

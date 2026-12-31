@@ -4,13 +4,16 @@
 //! of an exchange. From the start of a variant, each move is drawn at random
 //! from a sample of candidates, with better moves (by a very quick search) more
 //! likely. The resulting position is then checked with a deeper search and
-//! kept only if it is quiet and roughly level.
+//! kept only if it is quiet and about as level as the start of the variant. (Not
+//! every variant is balanced; in those that are not, each side gets to play the
+//! better one anyway.)
 
 use crate::args::Args;
 use crate::openings::variant_set;
 use limitless::eval::Evaluator;
 use limitless::icn::write_move;
 use limitless::movegen::Breadth;
+use limitless::piece::Color;
 use limitless::position::Position;
 use limitless::rng::Rng;
 use limitless::search::{Engine, Limits, MATE_BOUND, Options};
@@ -22,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Recipe {
     plies: (u64, u64),
-    /// Largest acceptable advantage in centipawns.
+    /// Largest acceptable shift of the balance in centipawns.
     band: i32,
     /// Nodes per candidate move, and for the final check.
     nodes: u64,
@@ -41,10 +44,20 @@ fn score(engine: &mut Engine, pos: &Position, nodes: u64) -> i32 {
     engine.search(pos, &limits, |_| {}).report.score
 }
 
-/// Tries to make one opening. `None` if the result is not usable.
+/// The same from White's point of view.
+fn balance(engine: &mut Engine, pos: &Position, nodes: u64) -> i32 {
+    match pos.turn() {
+        Color::White => score(engine, pos, nodes),
+        _ => -score(engine, pos, nodes),
+    }
+}
+
+/// Tries to make one opening. `None` if the result is not usable. `level` is the
+/// balance of the start of the variant.
 fn attempt(
     engine: &mut Engine,
     variant: &Variant,
+    level: i32,
     recipe: &Recipe,
     rng: &mut Rng,
 ) -> Option<(Vec<String>, u64)> {
@@ -85,12 +98,16 @@ fn attempt(
     if pos.in_check(pos.turn()) {
         return None;
     }
-    let deep = score(engine, &pos, recipe.verify);
-    let still = Evaluator::new().evaluate(&pos);
+    let deep = balance(engine, &pos, recipe.verify);
+    let still = match pos.turn() {
+        Color::White => Evaluator::new().evaluate(&pos),
+        _ => -Evaluator::new().evaluate(&pos),
+    };
     // A large gap between static evaluation and search means that something is
     // hanging.
     let quiet = (deep - still).abs() <= 130;
-    (deep.abs() <= recipe.band && deep.abs() < MATE_BOUND && quiet).then(|| (moves, pos.key()))
+    let fair = (deep - level).abs() <= recipe.band;
+    (fair && deep.abs() < MATE_BOUND && quiet).then(|| (moves, pos.key()))
 }
 
 /// `lab book`
@@ -133,6 +150,9 @@ pub fn make(mut args: Args) -> Result<i32, String> {
                 loop {
                     let i = job.fetch_add(1, Ordering::Relaxed);
                     let Some(v) = variants.get(i) else { return };
+                    let start = Position::new(&v.setup()).expect("built-in variants are valid");
+                    engine.new_game();
+                    let level = balance(&mut engine, &start, 4 * recipe.verify);
                     let mut seen = HashSet::new();
                     let mut list = Vec::new();
                     let limit = 40 * per_variant as u64;
@@ -141,13 +161,13 @@ pub fn make(mut args: Args) -> Result<i32, String> {
                         // so the book does not depend on scheduling.
                         let mut rng = Rng::for_index(seed ^ limitless::zobrist::text(v.code), n);
                         engine.new_game();
-                        if let Some((moves, key)) = attempt(&mut engine, v, &recipe, &mut rng)
+                        if let Some((moves, key)) = attempt(&mut engine, v, level, &recipe, &mut rng)
                             && seen.insert(key)
                         {
                             list.push(moves);
                             if list.len() == per_variant {
                                 eprintln!(
-                                    "{:<20} {per_variant} openings after {} attempts",
+                                    "{:<20} {per_variant} openings after {} attempts, level {level:+}",
                                     v.code,
                                     n + 1
                                 );
@@ -157,7 +177,7 @@ pub fn make(mut args: Args) -> Result<i32, String> {
                     }
                     if list.len() < per_variant {
                         eprintln!(
-                            "{:<20} only {} openings after {limit} attempts",
+                            "{:<20} only {} openings after {limit} attempts, level {level:+}",
                             v.code,
                             list.len()
                         );
