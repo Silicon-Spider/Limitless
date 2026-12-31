@@ -86,14 +86,43 @@ pub struct Engine {
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Restricts a process to one processor core. Best effort.
+fn pin(pid: u32, core: usize) {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn sched_setaffinity(pid: i32, size: usize, mask: *const u64) -> i32;
+        }
+        let mut mask = [0u64; 16];
+        if core < 64 * mask.len() {
+            mask[core / 64] = 1 << (core % 64);
+            // SAFETY: the mask is valid for the size passed, and the call only
+            // reads it.
+            unsafe { sched_setaffinity(pid as i32, std::mem::size_of_val(&mask), mask.as_ptr()) };
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (pid, core);
+}
+
 impl Engine {
-    pub fn start(config: &EngineConfig) -> Result<Engine, EngineError> {
-        let mut child = Command::new(&config.path)
+    /// Starts an engine, optionally tied to one processor core.
+    pub fn start(config: &EngineConfig, core: Option<usize>) -> Result<Engine, EngineError> {
+        let mut command = Command::new(&config.path);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        // A Ctrl-C in the terminal is meant for us; engines that also received
+        // it would look as if they had crashed.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command
             .spawn()
             .map_err(|e| EngineError::Start(format!("{}: {e}", config.path)))?;
+        if let Some(core) = core {
+            pin(child.id(), core);
+        }
         let input = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, output) = channel();
@@ -299,7 +328,7 @@ done"#;
     fn normal_conversation() {
         let mut e = Engine::start(&with_go(
             r#"echo "info depth 3 nodes 1234 score cp -17 pv 1,2>1,4"; echo "bestmove 1,2>1,4 ponder x""#,
-        ))
+        ), None)
         .unwrap();
         assert_eq!(e.id, "Fake 1");
         assert_eq!(e.option_lines.len(), 1);
@@ -311,11 +340,11 @@ done"#;
 
     #[test]
     fn hanging_crashing_and_missing_engines_are_errors() {
-        let mut e = Engine::start(&with_go("sleep 5")).unwrap();
+        let mut e = Engine::start(&with_go("sleep 5"), None).unwrap();
         assert_eq!(e.go("x", "depth 1", PATIENCE), Err(EngineError::Timeout));
-        let mut e = Engine::start(&with_go("exit 3")).unwrap();
+        let mut e = Engine::start(&with_go("exit 3"), None).unwrap();
         assert_eq!(e.go("x", "depth 1", PATIENCE), Err(EngineError::Crashed));
-        let mut e = Engine::start(&with_go("echo bestmove")).unwrap();
+        let mut e = Engine::start(&with_go("echo bestmove"), None).unwrap();
         assert!(matches!(
             e.go("x", "depth 1", PATIENCE),
             Err(EngineError::Protocol(_))
@@ -326,11 +355,11 @@ done"#;
             options: vec![],
         };
         assert!(matches!(
-            Engine::start(&missing),
+            Engine::start(&missing, None),
             Err(EngineError::Start(_))
         ));
         assert!(matches!(
-            Engine::start(&fake("exit 0")),
+            Engine::start(&fake("exit 0"), None),
             Err(EngineError::Start(_))
         ));
     }
