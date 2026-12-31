@@ -20,8 +20,8 @@ use crate::search::clock::Clock;
 use crate::search::{Engine, Limits, Options, Report, Verdict};
 use crate::time::Instant;
 use std::io::{BufRead, Write};
-use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 /// Version, with the commit it was built from if known.
@@ -124,42 +124,111 @@ fn best_move(pos: &Position, v: &Verdict) -> String {
     }
 }
 
+/// Decides which search a `stop` is meant for.
+///
+/// Commands are read by one thread and executed by another, so a `stop` can be
+/// read before the search it refers to has begun, or when that search has just
+/// ended by itself. A bare flag would lose the request in the first case and end
+/// the *next* search in the second.
+#[derive(Default)]
+struct Interrupts {
+    state: Mutex<Requests>,
+    /// The engine's own flag.
+    flag: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Requests {
+    /// Number of `go` commands read so far.
+    issued: u64,
+    /// Number of searches finished so far.
+    finished: u64,
+    /// The latest search that has been asked to stop.
+    stopped: u64,
+    /// The running search has no limit of its own.
+    endless: bool,
+    /// There will be no more commands.
+    closed: bool,
+}
+
+impl Interrupts {
+    fn update(&self, change: impl FnOnce(&mut Requests)) {
+        let mut r = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        change(&mut r);
+        let stop = r.stopped > r.finished || r.closed && r.endless;
+        self.flag.store(stop, Relaxed);
+    }
+
+    fn go_was_read(&self) {
+        self.update(|r| r.issued += 1);
+    }
+
+    fn stop_was_read(&self) {
+        self.update(|r| r.stopped = r.issued);
+    }
+
+    /// Input has ended. Searches with a limit may finish; for one without there
+    /// is nobody left to end it.
+    fn input_ended(&self) {
+        self.update(|r| r.closed = true);
+    }
+
+    fn search_begins(&self, endless: bool) {
+        self.update(|r| r.endless = endless);
+    }
+
+    fn search_ended(&self) {
+        self.update(|r| {
+            r.finished += 1;
+            r.endless = false;
+        });
+    }
+}
+
 struct Session {
     engine: Engine,
     pos: Position,
+    interrupts: Arc<Interrupts>,
 }
 
 /// Runs the protocol on standard input and output until `quit` or end of input.
 pub fn run() {
     let (tx, rx) = mpsc::channel::<String>();
+    let engine = Engine::new(Options::default());
+    let interrupts = Arc::new(Interrupts {
+        flag: engine.stop_flag(),
+        ..Interrupts::default()
+    });
     let mut session = Session {
-        engine: Engine::new(Options::default()),
+        engine,
         pos: Position::new(&crate::variants::all()[0].setup()).expect("the first variant is valid"),
+        interrupts: interrupts.clone(),
     };
-    let stop = session.engine.stop_flag();
     // Reading happens on its own thread, so that `stop` gets through while the
     // main thread is searching.
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             let line = line.trim().to_string();
-            match line.as_str() {
-                "stop" => stop.store(true, Relaxed),
+            let command = line.split_whitespace().next().unwrap_or("");
+            match command {
+                "stop" => {
+                    interrupts.stop_was_read();
+                    continue;
+                }
+                "go" => interrupts.go_was_read(),
                 "quit" => {
-                    stop.store(true, Relaxed);
+                    interrupts.stop_was_read();
                     let _ = tx.send(line);
                     return;
                 }
-                _ => {
-                    if tx.send(line).is_err() {
-                        return;
-                    }
-                }
+                _ => {}
+            }
+            if tx.send(line).is_err() {
+                return;
             }
         }
-        // Input closed: whoever started us is gone, so there is nobody left to
-        // think for.
-        stop.store(true, Relaxed);
+        interrupts.input_ended();
         let _ = tx.send("quit".into());
     });
     while let Ok(line) = rx.recv() {
@@ -291,11 +360,11 @@ impl Session {
                 }
             }
         };
+        self.interrupts.search_begins(limits.is_endless());
         let verdict = self
             .engine
             .search(&self.pos, &limits, |r| say(&info_line(r)));
-        // A `stop` that arrives from now on belongs to no search.
-        self.engine.stop_flag().store(false, Relaxed);
+        self.interrupts.search_ended();
         say(&format!("bestmove {}", best_move(&self.pos, &verdict)));
         Ok(())
     }
@@ -333,6 +402,37 @@ mod tests {
         ] {
             assert!(parse_position(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_stop_ends_the_right_search() {
+        let i = Interrupts::default();
+        let stopped = || i.flag.load(Relaxed);
+        // Read before the search has begun.
+        i.go_was_read();
+        i.stop_was_read();
+        i.search_begins(true);
+        assert!(stopped());
+        i.search_ended();
+        assert!(!stopped());
+        // Too late: the search ended by itself. The next one must not suffer.
+        i.stop_was_read();
+        i.go_was_read();
+        i.search_begins(false);
+        assert!(!stopped());
+        // Two searches queued up; only the first is stopped.
+        i.stop_was_read();
+        i.go_was_read();
+        assert!(stopped());
+        i.search_ended();
+        i.search_begins(false);
+        assert!(!stopped());
+        // End of input leaves limited searches alone, but not endless ones.
+        i.input_ended();
+        assert!(!stopped());
+        i.search_ended();
+        i.search_begins(true);
+        assert!(stopped());
     }
 
     #[test]

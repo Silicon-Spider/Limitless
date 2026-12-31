@@ -44,6 +44,16 @@ pub struct Limits {
     pub clock: Option<Clock>,
 }
 
+impl Limits {
+    /// Whether nothing but a request from outside ends the search.
+    pub fn is_endless(&self) -> bool {
+        self.depth.is_none()
+            && self.nodes.is_none()
+            && self.move_time.is_none()
+            && self.clock.is_none()
+    }
+}
+
 /// State of the search after an iteration.
 #[derive(Clone, Debug)]
 pub struct Report {
