@@ -116,18 +116,14 @@ test("not enough memory is an ordinary error", () => {
 });
 
 // Pointers and `usize` have 32 bits in WebAssembly, unlike everywhere else.
-test(
-  "distances that take more than 32 bits",
-  { todo: "is_prime in geometry.rs must not convert distances to usize" },
-  () => {
-    const engine = new Limitless(module, { hashMb: 1 });
-    // Huygens move by prime numbers. 2^32 + 15 is one, 2^32 + 3 is not.
-    const capture = (distance) =>
-      `w HU0,0|K0,-50|k9,9|q${distance},0|p5,5 0,0>${distance},0`;
-    assert.throws(() => engine.setPosition(capture(2 ** 32 + 3)), /illegal/);
-    assert.equal(engine.setPosition(capture(2 ** 32 + 15)), null);
-  },
-);
+test("distances that take more than 32 bits", () => {
+  const engine = new Limitless(module, { hashMb: 1 });
+  // Huygens move by prime numbers. 2^32 + 15 is one, 2^32 + 3 is not.
+  const capture = (distance) =>
+    `w HU0,0|K0,-50|k9,9|q${distance},0|p5,5 0,0>${distance},0`;
+  assert.throws(() => engine.setPosition(capture(2 ** 32 + 3)), /illegal/);
+  assert.equal(engine.setPosition(capture(2 ** 32 + 15)), null);
+});
 
 // Only the caller knows whether both have been built from the same source.
 const native = process.env.LIMITLESS_BIN;

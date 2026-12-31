@@ -35,10 +35,21 @@ const MARGIN = 50;
 /** Milliseconds per move if a request says nothing about time. */
 const DEFAULT_MOVE_TIME = 4000;
 
+/**
+ * Milliseconds on the clock and added per move that the engine reckons with at
+ * most. However long a game may take, nobody wants to wait much longer than two
+ * minutes for a move, which is what the engine makes of this.
+ */
+const LONGEST_TIME = 3_600_000;
+const LONGEST_INCREMENT = 60_000;
+
 const HASH_MB = 64;
 
 /** A duration in milliseconds; 0 if it is missing or makes no sense. */
-const duration = (value) => (value > 0 && value < Infinity ? value : 0);
+function duration(value, longest) {
+  const ms = Number(value);
+  return ms > 0 && ms < Infinity ? Math.min(ms, longest) : 0;
+}
 
 /** Exact text of an integer, whether it is a BigInt or a number. */
 const integer = (value) => BigInt(value).toString();
@@ -51,8 +62,14 @@ const square = (value) =>
 const members = (collection) =>
   Symbol.iterator in collection ? [...collection] : Object.entries(collection);
 
+/** What a player has in a Map or object with the keys 1 and 2. */
+const ofPlayer = (players, player) =>
+  players instanceof Map ? players.get(player) : players?.[player];
+
+const ownerOf = (type) => Math.floor(type / CODES.length);
+
 function pieceCode(type) {
-  const owner = Math.floor(type / CODES.length);
+  const owner = ownerOf(type);
   const code = CODES[type % CODES.length];
   if (owner === 0 && code !== "vo" && code !== "ob") return `0${code}`;
   if (owner > 2) return `${owner}${code}`;
@@ -77,18 +94,34 @@ export function startIcn(lf) {
   const turnOrder = (rules.turnOrder ?? [1, 2]).join();
   if (turnOrder !== "1,2" && turnOrder !== "2,1")
     throw new Error(`the turn order ${turnOrder} is not supported`);
-  const parts = [turnOrder === "1,2" ? "w" : "b"];
+  const whiteBegins = turnOrder === "1,2";
+  const parts = [whiteBegins ? "w" : "b"];
+  const board = new Map(
+    members(position).map(([at, type]) => [at, Number(type)]),
+  );
 
-  if (state?.enpassant) parts.push(square(state.enpassant.square));
+  if (state?.enpassant) {
+    const target = square(state.enpassant.square);
+    // The pawn that made the double step stands one step beyond. If it does not, or
+    // if something stands in its way, the square means nothing, but the engine
+    // would refuse the whole position.
+    const [x, y] = target.split(",").map(BigInt);
+    const pawn = board.get(`${x},${whiteBegins ? y - 1n : y + 1n}`);
+    if (ownerOf(pawn) === (whiteBegins ? 2 : 1) && !board.has(target))
+      parts.push(target);
+  }
   if (rules.moveRule)
     parts.push(`${state?.moveRuleState ?? 0}/${rules.moveRule}`);
 
-  const { promotionRanks, promotionsAllowed, worldBorder } = rules;
+  const { promotionRanks, promotionsAllowed, winConditions, worldBorder } =
+    rules;
   if (promotionRanks) {
     parts.push(
       perPlayer((player) => {
-        const ranks = [promotionRanks[player] ?? []].flat().map(integer);
-        const pieces = promotionsAllowed?.[player]?.map(
+        const ranks = [ofPlayer(promotionRanks, player) ?? []]
+          .flat()
+          .map(integer);
+        const pieces = ofPlayer(promotionsAllowed, player)?.map(
           (type) => CODES[type % CODES.length],
         );
         if (ranks.length === 0 || pieces?.length === 0) return "";
@@ -104,17 +137,22 @@ export function startIcn(lf) {
         .join(),
     );
   }
-  if (rules.winConditions)
+  if (winConditions)
     parts.push(
-      perPlayer((player) => rules.winConditions[player] ?? "checkmate"),
+      perPlayer((player) => {
+        const wins = ofPlayer(winConditions, player) ?? ["checkmate"];
+        if (wins.length === 0)
+          throw new Error(`player ${player} has no way to win`);
+        return wins;
+      }),
     );
 
   const special = new Set(members(state?.specialRights ?? []));
   // The hash table refers to pieces by their place in this list, so the order
   // must not change during a game.
-  const pieces = members(position)
+  const pieces = [...board]
     .map(([at, type]) => {
-      return `${pieceCode(Number(type))}${at}${special.has(at) ? "+" : ""}`;
+      return `${pieceCode(type)}${at}${special.has(at) ? "+" : ""}`;
     })
     .sort();
   parts.push(pieces.join("|"));
@@ -137,15 +175,17 @@ export function chooseLimits(request) {
   const { strengthLevel, engineTimeLimitPerMoveMillis } =
     request.engineConfig ?? {};
   const level = [1, 2].includes(strengthLevel) ? strengthLevel : 3;
-  const [time, increment] = (
-    request.youAreColor === 2
-      ? [request.btime, request.binc]
-      : [request.wtime, request.winc]
-  ).map(duration);
+  const isBlack = request.youAreColor === 2;
+  const time = duration(isBlack ? request.btime : request.wtime, LONGEST_TIME);
+  const increment = duration(
+    isBlack ? request.binc : request.winc,
+    LONGEST_INCREMENT,
+  );
   // Games with a clock come with a time per move as well, but it means nothing.
   if (time > 0 || increment > 0)
     return { time: Math.max(time - MARGIN, 0), increment, level };
-  const moveTime = duration(engineTimeLimitPerMoveMillis) || DEFAULT_MOVE_TIME;
+  const moveTime =
+    duration(engineTimeLimitPerMoveMillis, LONGEST_TIME) || DEFAULT_MOVE_TIME;
   return { moveTime, level };
 }
 

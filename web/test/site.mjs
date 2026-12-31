@@ -226,6 +226,11 @@ export class EngineWorker {
   errors = [];
   /** Functions of the module that have been called. */
   calls = [];
+  /**
+   * Milliseconds the worker took for its latest message, not counting how long the
+   * message had to wait until the test, which may be busy, took notice of it.
+   */
+  time = 0;
   #thread;
   #messages = [];
   #waiting = [];
@@ -237,16 +242,21 @@ export class EngineWorker {
    * @param {string | null} [options.wasm] what the worker finds when it loads
    *     the module
    * @param {number} [options.crashes] searches that crash
+   * @param {number} [options.tick] milliseconds that pass whenever the engine
+   *     looks at the clock, and only then. Without it, time is what it always is.
    */
-  constructor(t, { wasm = WASM.href, crashes = 0 } = {}) {
+  constructor(t, { wasm = WASM.href, crashes = 0, tick } = {}) {
     t.after(() => this.#thread.terminate());
     this.#thread = new Worker(here("scope.mjs"), {
-      workerData: { wasm, crashes },
+      workerData: { wasm, crashes, tick },
     });
-    this.#thread.on("message", ({ message, error, call }) => {
+    this.#thread.on("message", ({ message, time, error, call }) => {
       if (error !== undefined) this.errors.push(error);
       else if (call !== undefined) this.calls.push(call);
-      else this.#messages.push(message);
+      else {
+        this.#messages.push(message);
+        this.time = time;
+      }
       this.#deliver();
     });
     this.#thread.on("error", (error) => {

@@ -43,13 +43,11 @@ async function play(engine, referee, icn, seed, options) {
       moves.push(await humanMove(referee, icn, moves, random));
       continue;
     }
-    const start = performance.now();
     const move = await engine.move(gameFrom(icn, moves), { ...options, clock });
-    const used = performance.now() - start;
     assert.notEqual(move, null, engine.errors.join());
     moves.push(move);
     if (clock) {
-      clock.time -= used;
+      clock.time -= engine.time;
       assert(clock.time > 0, `lost on time after ${moves.length} plies`);
       clock.time += clock.increment;
     }
@@ -71,10 +69,16 @@ test("every variant", { concurrency: 4 }, async (t) => {
           level,
           moveTime: 25,
         });
+      // On a busy machine anybody can lose on time. So what counts in this game are
+      // looks at the clock. An idle machine needs about five milliseconds from one
+      // to the next.
+      const punctual = await EngineWorker.start(t, { tick: 5 });
       const clock = { time: 1500, increment: 60 };
-      await play(engine, referee, start, seed, { clock });
-      assert.deepEqual(engine.errors, []);
-      assert.deepEqual(engine.unread, []);
+      await play(punctual, referee, start, seed, { clock });
+      for (const { errors, unread } of [engine, punctual]) {
+        assert.deepEqual(errors, []);
+        assert.deepEqual(unread, []);
+      }
     }),
   );
   await Promise.all(tests);

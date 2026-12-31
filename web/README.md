@@ -15,7 +15,7 @@ serve into `web/dist/`:
 
 | File | Content |
 |---|---|
-| `limitless.wasm` | The engine, built from `crates/wasm`. 450 kB, or 160 kB compressed |
+| `limitless.wasm` | The engine, built from `crates/wasm`. Just under 500 kB, or 170 kB compressed |
 | `limitless.js` | A class around it, for use on any page |
 | `adapter.js` | Translates between the messages of infinitechess.org and the engine |
 | `worker.js` | The web worker, two lines that start the adapter |
@@ -77,7 +77,7 @@ so both need to learn that there is a choice.
 |---|---|---|
 | Variants | All of `crates/limitless/src/variants.txt`: the whole list of the website, except | `4x4x4x4_Chess` and `5D_Chess`, where pieces move in their own way; `Omega_Squared`, `Omega_Cubed` and `Omega_Fourth`, which are too large |
 | Pieces | All types, royal queens included | Pieces of a third player |
-| Number of pieces | About 500 | More are accepted, but not handled in time: the engine looks at the clock once in 1024 positions, which takes a second with 1500 pieces |
+| Number of pieces | About 500 | More are accepted, but seen badly: four seconds are enough for depth 10 with 500 pieces and for depth 2 with 1000. With more than 5000 the engine exceeds its time |
 | Turn order | White and Black alternate; either may begin | Anything else |
 | Ways to win | All five, in any combination and different for each side | |
 | Promotion | Any number of ranks, any types | |
@@ -96,9 +96,10 @@ so both need to learn that there is a choice.
 * Requests with `requestGeneratedMoves` are answered with the moves the engine takes
   into consideration, which on an open board is a selection.
 * With a clock, the engine manages its time by itself and keeps 50 ms in reserve for
-  the way of the messages. Without one it uses
-  `engineConfig.engineTimeLimitPerMoveMillis`. If there is only one legal move, it
-  plays that at once.
+  the way of the messages. It reckons with at most an hour on the clock and a minute
+  per move, so even with endless time it usually answers within about two minutes.
+  Without a clock it uses `engineConfig.engineTimeLimitPerMoveMillis`. If there is
+  only one legal move, it plays that at once.
 * It remembers what it has found out during a game (64 MiB of hash table), but every
   request is understood on its own.
 * Should the engine crash, the worker reports that on the console, starts a new one

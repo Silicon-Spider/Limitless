@@ -2,18 +2,23 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startIcn } from "../adapter.js";
+import { chooseLimits, startIcn } from "../adapter.js";
+import { Limitless } from "../limitless.js";
 import {
   BORDER,
   EngineWorker,
   Referee,
   bordered,
   gameFrom,
+  module,
   request,
   variants,
 } from "./site.mjs";
 
 const CLASSICAL = variants.find(({ code }) => code === "Classical").icn;
+
+/** Rules that can be different for each player. */
+const PER_PLAYER = ["winConditions", "promotionRanks", "promotionsAllowed"];
 
 /** Time to find an obvious move even if the machine is busy. */
 const ENOUGH = { moveTime: 500 };
@@ -50,6 +55,14 @@ test("nothing gets lost in the translation to ICN", async (t) => {
     assert.deepEqual(again.position, position, icn);
     assert.deepEqual(again.gameRules, gameRules, icn);
     assert.deepEqual(again.state_global, state_global, icn);
+    // What the players have may be in a Map as well.
+    const maps = gameFrom(icn);
+    for (const rule of PER_PLAYER.filter((rule) => gameRules[rule]))
+      maps.gameRules[rule] = new Map([
+        [1, gameRules[rule][1]],
+        [2, gameRules[rule][2]],
+      ]);
+    assert.equal(startIcn(maps), startIcn(gameFrom(icn)));
   }
   // The engine understands it, too.
   const { engine } = await meet(t);
@@ -98,6 +111,20 @@ test("en passant", async (t) => {
   for (const square of [[4n, 3n], [4, 3], "4,3"]) {
     lf.state_global.enpassant.square = square;
     assert.equal(await engine.move(lf), reply);
+  }
+});
+
+test("an en passant square that makes no sense means nothing", async (t) => {
+  const { engine } = await meet(t);
+  const lf = gameFrom("b (8|1) 1,8,1,8 P4,4|p5,4|P7,4|B7,3|k5,8|q6,6|K1,1");
+  for (const square of [
+    [2n, 3n], // No pawn stands on 2,4.
+    [5n, 3n], // The pawn on 5,4 belongs to Black.
+    [7n, 3n], // The bishop would have been in the way.
+  ]) {
+    lf.state_global.enpassant = { square, pawn: [square[0], 4n] };
+    assert.notEqual(await engine.move(lf), null);
+    assert(!(await generated(engine, lf)).includes("5,4>4,3"));
   }
 });
 
@@ -227,6 +254,55 @@ test("the time per move counts only without a clock", async (t) => {
   assert(time < 1000, `${time} ms with two seconds on the clock`);
 });
 
+test("clocks that make no sense", () => {
+  const choose = (time, increment) =>
+    chooseLimits({
+      youAreColor: 2,
+      engineConfig: { engineTimeLimitPerMoveMillis: 700 },
+      wtime: 5000,
+      btime: time,
+      winc: 50,
+      binc: increment,
+    });
+  // There is a time per move for games without a clock.
+  for (const nothing of [0, -1, NaN, Infinity, undefined, null, "", {}])
+    assert.deepEqual(choose(nothing, nothing), { moveTime: 700, level: 3 });
+  assert.deepEqual(choose(20, 0), { time: 0, increment: 0, level: 3 });
+  assert.deepEqual(choose(undefined, 90), { time: 0, increment: 90, level: 3 });
+  // Forty minutes plus twenty seconds, the most the website suggests, count in
+  // full, but nobody wants to wait for a day, let alone for ages.
+  const most = { time: 2_399_950, increment: 20_000, level: 3 };
+  assert.deepEqual(choose(2_400_000, 20_000), most);
+  const engine = new Limitless(module, { hashMb: 1 });
+  engine.setPosition(CLASSICAL);
+  for (const ages of [2 ** 53, 1e21, Number.MAX_VALUE, 10n ** 30n]) {
+    const limits = choose(ages, ages);
+    assert(limits.time <= 3_600_000 && limits.increment <= 60_000);
+    assert.notEqual(engine.search({ ...limits, depth: 1 }).move, null);
+    const { moveTime } = chooseLimits({
+      engineConfig: { engineTimeLimitPerMoveMillis: ages },
+    });
+    assert(moveTime <= 3_600_000);
+  }
+});
+
+/** Sixteen queens that all attack each other, which leads to endless captures. */
+const THICKET =
+  "w K30,-20|k-37,20|" +
+  Array.from({ length: 16 }, (_, i) => {
+    const [x, y] = [i % 4, Math.floor(i / 4)];
+    return `${(x + y) % 2 ? "q" : "Q"}${x},${y}`;
+  }).join("|");
+
+test("no level gets lost in a thicket", async (t) => {
+  const { engine, referee } = await meet(t);
+  for (const level of [1, 2, 3]) {
+    const move = await engine.move(gameFrom(THICKET), { moveTime: 200, level });
+    assert(engine.time < 2000, `level ${level}: ${engine.time} ms, not 200`);
+    await referee.judge(THICKET, [move]);
+  }
+});
+
 test("no time is spent on the only legal move", async (t) => {
   const { engine } = await meet(t);
   const lf = gameFrom("w 1,8,1,8 K1,1|q3,2|P5,4|k8,8");
@@ -281,6 +357,9 @@ test("nonsense gets an answer, too", async (t) => {
     }),
     "an unknown way to win": changed((lf) => {
       lf.gameRules.winConditions[1] = ["threecheck"];
+    }),
+    "no way to win": changed((lf) => {
+      lf.gameRules.winConditions = { 1: [], 2: [] };
     }),
     "a variant with its own movement": changed((lf) => {
       lf.metadata.Variant = "4×4×4×4 Chess";

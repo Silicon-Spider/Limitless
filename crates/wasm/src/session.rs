@@ -7,7 +7,7 @@ use limitless::piece::Color;
 use limitless::position::{Move, Position};
 use limitless::protocol::{info_line, parse_limits};
 use limitless::rng::Rng;
-use limitless::search::{Engine, Limits, MATE, MATE_BOUND, Options, Report, Verdict};
+use limitless::search::{Engine, INFINITE, Limits, MATE, MATE_BOUND, Options, Report, Verdict};
 use limitless::time::Instant;
 use limitless::variants;
 use std::time::Duration;
@@ -47,6 +47,11 @@ const HANDICAPS: [Handicap; FULL_STRENGTH as usize - 1] = [
         tolerance: 40,
     },
 ];
+
+/// Nodes that comparing one move may take. In ordinary games it never takes more
+/// than about two thousand. But where many pieces attack each other, there are so
+/// many series of captures that even a search of depth 1 does not come to an end.
+const COMPARISON_NODES: u64 = 10_000;
 
 /// Memory for everything but the hash table, generously estimated.
 const OTHER_MEMORY_MB: usize = 32;
@@ -148,18 +153,22 @@ impl Session {
             (None, Some(clock)) => clock.remaining / 50,
             _ => Duration::MAX,
         };
+        let left = || patience.saturating_sub(start.elapsed());
 
         let mut moves = self.pos.legal_candidates(Breadth::Root);
         self.rng.shuffle(&mut moves);
-        let first = self.outlook(best, handicap.depth);
+        let first = self.outlook(best, handicap.depth, left());
+        if first.score == -INFINITE {
+            return verdict; // there is nothing to compare the others with
+        }
         let enough = first.score - handicap.tolerance;
         let mut nodes = verdict.report.nodes + first.nodes;
         let mut choices = vec![(best, first)];
         for mv in moves.into_iter().take(handicap.draws) {
-            if start.elapsed() >= patience {
+            if left().is_zero() {
                 break;
             }
-            let report = self.outlook(mv, handicap.depth);
+            let report = self.outlook(mv, handicap.depth, left());
             nodes += report.nodes;
             if mv != best && report.score >= enough {
                 choices.push((mv, report));
@@ -177,18 +186,22 @@ impl Session {
         }
     }
 
-    /// What a search of the position after `mv` has to say about that move.
-    fn outlook(&mut self, mv: Move, depth: i32) -> Report {
+    /// What a search of the position after `mv` has to say about that move. The
+    /// score is `-INFINITE` if it could not find out anything within `time`.
+    fn outlook(&mut self, mv: Move, depth: i32, time: Duration) -> Report {
         let mut next = self.pos.clone();
         next.play(mv);
         let limits = Limits {
             depth: Some(depth),
+            nodes: Some(COMPARISON_NODES),
+            move_time: Some(time),
             ..Limits::default()
         };
         let mut report = self.engine.search(&next, &limits, |_| {}).report;
         report.score = match next.outcome() {
             Some(o) if o.winner == Some(self.pos.turn()) => MATE - 1,
             Some(_) => 0,
+            None if report.depth == 0 => -INFINITE,
             // One ply more to the mate, if there is one.
             None if report.score > MATE_BOUND => 1 - report.score,
             None if report.score < -MATE_BOUND => -1 - report.score,
@@ -359,7 +372,32 @@ mod tests {
             let mv = limitless::icn::parse_move(mv)
                 .and_then(|m| s.pos.find_move(m))
                 .unwrap();
-            assert_eq!(s.outlook(mv, 4).mate_in(), Some(mate));
+            let report = s.outlook(mv, 4, Duration::MAX);
+            assert_eq!(report.mate_in(), Some(mate));
+        }
+    }
+
+    /// Sixteen queens that all attack each other. Even a search of depth 1 would
+    /// try captures for ages.
+    #[test]
+    fn lower_levels_do_not_get_lost_in_a_thicket() {
+        let queens = (0..16).map(|i| {
+            let (x, y) = (i % 4, i / 4);
+            let code = if (x + y) % 2 == 0 { 'Q' } else { 'q' };
+            format!("|{code}{x},{y}")
+        });
+        let icn = format!("w K30,-20|k-37,20{}", queens.collect::<String>());
+        let mut s = session(1);
+        for limits in ["movetime 100", "depth 3"] {
+            for level in 1..=2 {
+                let start = Instant::now();
+                let reply = best(&mut s, &icn, &format!("{limits} level {level}"));
+                assert!(
+                    start.elapsed() < Duration::from_secs(20),
+                    "{limits} {level}"
+                );
+                s.position(&format!("{icn} {reply}")).unwrap();
+            }
         }
     }
 

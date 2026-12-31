@@ -166,7 +166,8 @@ pub unsafe extern "C" fn limitless_moves(engine: *mut Handle) {
 /// ```
 ///
 /// where the move is `(none)` if there is no legal one; or 1 after an error.
-/// Nothing can interrupt a search.
+/// Nothing can interrupt a search, and a depth alone does not promise an end:
+/// where many pieces attack each other, depth 1 can take minutes.
 ///
 /// # Safety
 /// As for [`limitless_position`].

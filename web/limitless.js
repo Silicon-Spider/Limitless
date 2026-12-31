@@ -20,7 +20,8 @@ const ANSWER =
   /^info depth (\d+) seldepth (\d+) score (cp|mate) (-?\d+) nodes (\d+) nps (\d+) hashfull (\d+) time (\d+) pv ?(.*)\nbestmove (.+)$/;
 
 /**
- * @typedef {object} Limits At least one limit is required.
+ * @typedef {object} Limits At least one limit is required. If that is only the
+ *     depth, a search can take minutes in positions with a lot of captures.
  * @property {number} [moveTime] milliseconds for this move
  * @property {number} [time] milliseconds left on the clock of the side to move
  * @property {number} [increment] milliseconds added to that clock per move
