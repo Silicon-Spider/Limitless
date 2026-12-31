@@ -621,21 +621,18 @@ impl<T: Tracer> Pass<'_, T> {
         let pos = self.pos;
         let royal = self.king_square(us.other());
         let ahead = 2 * COLUMNS + (us.forward() < 0) as usize;
-        let mut blocked = [0; 3];
+        let mut blocked = [0; 2];
         for &id in pos.list(us, Class::Pawn) {
             let node = pos.node(id);
             let at = node.at;
             let front = node.link[ahead];
             if front != NONE && pos.graph.steps(COLUMNS, id, front) == 1 {
                 let piece = pos.node(front).piece;
-                let what = if piece.is(us) {
-                    0
-                } else if piece.kind() == Kind::Pawn {
-                    1
-                } else {
-                    2
-                };
-                blocked[what] += 1;
+                if piece.is(us) {
+                    blocked[0] += 1;
+                } else if piece.kind() != Kind::Pawn {
+                    blocked[1] += 1;
+                }
             }
             for dx in [-1, 1] {
                 let to = at.offset(dx, us.forward());

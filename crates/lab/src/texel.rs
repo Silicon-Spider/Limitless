@@ -315,7 +315,7 @@ fn to_vector(w: &Weights) -> Vector {
 pub fn tune(mut args: Args) -> Result<i32, String> {
     let blend: f64 = args.or("result-weight", 0.6)?;
     let epochs: usize = args.or("epochs", 400)?;
-    let prior: f64 = args.or("prior", 40.0)?;
+    let prior: f64 = args.or("prior", 12.0)?;
     let rate: f64 = args.or("rate", 0.8)?;
     let per_game: usize = args.or("per-game", 16)?;
     let seed: u64 = args.or("seed", 1)?;
