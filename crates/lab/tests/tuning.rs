@@ -70,3 +70,19 @@ fn spsa_goes_where_it_is_good() {
     let values = values(&room, "run");
     assert!(values["lose"] < 25.0, "{values:?}");
 }
+
+/// Time losses spoil a tuning run for good. Continuing it does not make them
+/// forgotten.
+#[test]
+fn a_spoiled_run_stays_spoiled() {
+    let room = Room::new("spoiled");
+    room.engine("engine", &[TUNABLE, "wait:150"]);
+    let game = "--book book.txt --variants Chess --tc 0.02+0.001 --margin 0 --force --seed 1 \
+                --engine engine --params *";
+    let run = format!("spsa {game} --pairs 4 --out run");
+    room.lab(&run)
+        .expect(3, &["VOID: 8 of 8 games were lost on time"]);
+    room.lab(&format!("{run} --resume"))
+        .expect(3, &["Resuming after 4 pairs", "VOID: 8 of 8 games"]);
+    assert!(!room.path("run/result.json").exists());
+}

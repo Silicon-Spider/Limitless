@@ -5,7 +5,7 @@
 //! adjudication rule that trusts one side lets a change that merely inflates
 //! scores award itself wins.
 
-use crate::engine::{Engine, EngineError, shorten};
+use crate::engine::{Engine, EngineError, Reply, shorten};
 use crate::json::{Json, object};
 use crate::openings::Opening;
 use limitless::icn;
@@ -157,6 +157,23 @@ pub struct GameConfig {
     /// Overrun that is forgiven, for delays outside the engine's control.
     pub margin: Duration,
     pub adjudication: Adjudication,
+    /// If set, clocks do not measure time but nodes, so many per millisecond.
+    pub nodes_per_ms: Option<u64>,
+}
+
+impl GameConfig {
+    /// Whether results depend on how fast this machine is at the moment.
+    pub fn is_timed(&self) -> bool {
+        self.nodes_per_ms.is_none() && self.control.iter().any(|c| c.is_timed())
+    }
+
+    /// What a move has cost according to the clock in use.
+    fn time_used(&self, reply: &Reply) -> Duration {
+        match self.nodes_per_ms {
+            Some(n) => Duration::from_micros(reply.nodes.saturating_mul(1000) / n),
+            None => reply.elapsed,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -558,6 +575,10 @@ pub fn play_game(
             TimeControl::Nodes(n) => (format!("nodes {n}"), UNTIMED_PATIENCE),
             TimeControl::Depth(n) => (format!("depth {n}"), UNTIMED_PATIENCE),
         };
+        let patience = match config.nodes_per_ms {
+            Some(_) => UNTIMED_PATIENCE,
+            None => patience,
+        };
         let position = if history.is_empty() {
             format!("icn {start}")
         } else {
@@ -569,17 +590,17 @@ pub fn play_game(
         };
 
         // Clock.
+        let used = config.time_used(&reply);
         match config.control[mover] {
             TimeControl::Clock { increment, .. } => {
-                if reply.elapsed > clocks[mover] + config.margin {
-                    let detail =
-                        format!("used {} ms of {} ms", ms(reply.elapsed), ms(clocks[mover]));
+                if used > clocks[mover] + config.margin {
+                    let detail = format!("used {} ms of {} ms", ms(used), ms(clocks[mover]));
                     return Some(game.lost_by(mover, FaultKind::TimeLoss, detail));
                 }
-                clocks[mover] = clocks[mover].saturating_sub(reply.elapsed) + increment;
+                clocks[mover] = clocks[mover].saturating_sub(used) + increment;
             }
-            TimeControl::MoveTime(t) if reply.elapsed > t + config.margin => {
-                let detail = format!("used {} ms of {} ms", ms(reply.elapsed), ms(t));
+            TimeControl::MoveTime(t) if used > t + config.margin => {
+                let detail = format!("used {} ms of {} ms", ms(used), ms(t));
                 return Some(game.lost_by(mover, FaultKind::TimeLoss, detail));
             }
             _ => {}
@@ -607,7 +628,7 @@ pub fn play_game(
             cp,
             depth: reply.depth,
             nodes: reply.nodes,
-            ms: reply.elapsed.as_millis() as u32,
+            ms: used.as_millis() as u32,
         });
     }
 }

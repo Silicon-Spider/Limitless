@@ -648,3 +648,33 @@ fn a_small_delay_is_forgiven_but_not_forgotten() {
     ))
     .expect(0, &["Games  2 : +0 =0 -2", "FAULT  new: 2 x time loss"]);
 }
+
+/// With clocks that count nodes, games with a time control are as repeatable as
+/// others, and everybody agrees on how much a move has cost.
+#[test]
+fn a_clock_can_count_nodes() {
+    let room = Room::new("node-clock");
+    room.engine("new", &["real"]);
+    room.engine("base", &["real"]);
+    let run = "match --new new --base base --book book.txt --variants Chess --self-test \
+               --max-games 4 --max-plies 60 --tc 0.3+0.004 --base-tc 0.6+0.008 --node-clock 100";
+    for (name, concurrency) in [("one", 1), ("two", 2)] {
+        room.lab(&format!("{run} --concurrency {concurrency} --out {name}"))
+            .expect(0, &["with 100 nodes for a millisecond", "Match complete."]);
+    }
+    assert_eq!(room.pairs("one"), room.pairs("two"));
+    let mut nodes = 0;
+    for pair in room.log("one") {
+        for game in list(&pair, "games") {
+            let (counts, times) = (list(game, "nodes"), list(game, "ms"));
+            for (n, ms) in counts.iter().zip(times) {
+                let n = n.as_u64().unwrap();
+                assert_eq!(ms.as_u64(), Some(n / 100));
+                nodes += n;
+            }
+        }
+    }
+    assert!(nodes > 100_000, "{nodes}");
+    room.lab("match --new new --base base --max-games 2 --tc depth=3 --node-clock 100")
+        .expect(4, &["--node-clock needs a time control"]);
+}

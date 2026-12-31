@@ -154,12 +154,13 @@ fn claim_folder(out: &Path, manifest: &Json, resume: bool) -> Result<(), String>
 fn prepare(mut args: Args, kind: &str, settings: Json) -> Result<Setup, String> {
     let engine = args.text("engine").unwrap_or_else(|| "worktree".into());
     let pattern = args.text("params").unwrap_or_else(|| "search.*".into());
-    let options = engine_options(args.all("option"))?;
+    let mut options = engine_options(args.all("option"))?;
     let (resume, force) = (args.flag("resume"), args.flag("force"));
     let out = args.text("out");
     let seed = default_seed(out.as_deref(), resume)?;
     let common = Common::parse(&mut args, "2+0.02", seed)?;
     args.finish()?;
+    options.extend(common.engine_options());
     if common.game.control[0] != common.game.control[1] {
         return Err("--base-tc is for tests; here, both sides are the same engine".into());
     }
@@ -168,7 +169,7 @@ fn prepare(mut args: Args, kind: &str, settings: Json) -> Result<Setup, String> 
     }
     let out =
         PathBuf::from(out.unwrap_or_else(|| format!("runs/{kind}-{}", clock::stamp(clock::now()))));
-    let lock = match (common.game.control[0].is_timed(), force) {
+    let lock = match (common.game.is_timed(), force) {
         (true, false) => Some(MachineLock::acquire()?),
         _ => None,
     };
@@ -243,7 +244,7 @@ fn outcome(pair: &Pair) -> Option<f64> {
 
 /// Whether the results can be trusted. Games that are lost on time say nothing
 /// about parameters, and an engine that crashes with some setting has a problem.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Health {
     pairs: u64,
     ruined: u32,
@@ -277,6 +278,23 @@ impl Health {
         }
         self.late += late;
         Ok(late)
+    }
+
+    fn to_json(self) -> Json {
+        object([
+            ("pairs", self.pairs.into()),
+            ("ruined", (self.ruined as u64).into()),
+            ("late", self.late.into()),
+        ])
+    }
+
+    fn from_json(j: Option<&Json>) -> Health {
+        let number = |k: &str| j.and_then(|j| j.get(k)).and_then(Json::as_u64);
+        Health {
+            pairs: number("pairs").unwrap_or(0),
+            ruined: number("ruined").unwrap_or(0) as u32,
+            late: number("late").unwrap_or(0),
+        }
     }
 
     /// Why the results are worthless, if they are. The limit is that of matches.
@@ -420,7 +438,7 @@ pub fn factor(mut args: Args) -> Result<i32, String> {
     let n = s.parameters.len();
     let seed = s.common.seed;
     let distinct = s.schedule.distinct_pairs();
-    if pairs > distinct && !s.common.game.control[0].is_timed() {
+    if pairs > distinct && !s.common.game.is_timed() {
         // Few parameters have few combinations, so the same engines would play
         // the same games again.
         if n < 8 {
@@ -672,6 +690,7 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
     let mut average = vec![0.0; n];
     let mut averaged = 0.0;
     let mut done = 0u64;
+    let mut health = Health::default();
     let state_path = s.out.join("state.json");
     if s.resume {
         let text =
@@ -708,6 +727,7 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
         average = vector("average")?;
         averaged = j.get("averaged").and_then(Json::as_f64).unwrap_or(0.0);
         done = j.get("done").and_then(Json::as_u64).unwrap_or(0);
+        health = Health::from_json(j.get("health"));
         println!("Resuming after {done} pairs.");
     }
 
@@ -751,9 +771,8 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
     catch_interrupts();
     let mut shown = Instant::now();
     let mut error = None;
-    let mut health = Health::default();
     let names: Vec<&str> = s.parameters.iter().map(|p| p.name.as_str()).collect();
-    let state = |theta: &[f64], average: &[f64], averaged: f64, done: u64| {
+    let state = |theta: &[f64], average: &[f64], averaged: f64, done: u64, health: Health| {
         object([
             ("names", names.clone().into()),
             ("pairs", pairs.into()),
@@ -761,6 +780,7 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
             ("theta", theta.to_vec().into()),
             ("average", average.to_vec().into()),
             ("averaged", averaged.into()),
+            ("health", health.to_json()),
         ])
     };
     Pool {
@@ -794,8 +814,12 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
         }
         if shown.elapsed() > Duration::from_secs(20) {
             shown = Instant::now();
-            println!("{done:>7} of {pairs} pairs");
-            if let Err(e) = save(&state_path, &state(&theta, &average, averaged, done)) {
+            println!(
+                "{done:>7} of {pairs} pairs, {} games lost on time",
+                health.late
+            );
+            let now = state(&theta, &average, averaged, done, health);
+            if let Err(e) = save(&state_path, &now) {
                 error = Some(e);
                 return Next::Abort;
             }
@@ -806,7 +830,8 @@ pub fn spsa(mut args: Args) -> Result<i32, String> {
         return Err(e);
     }
     let theta = theta.into_inner();
-    save(&state_path, &state(&theta, &average, averaged, done))?;
+    let end = state(&theta, &average, averaged, done, health);
+    save(&state_path, &end)?;
     if let Some(defect) = health.defect() {
         println!("\nVOID: {defect}. Use fewer games at a time or a slower time control.");
         return Ok(3);

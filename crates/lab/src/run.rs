@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_BOOK: &str = "books/standard.txt";
 /// Benchmark depth for telling engines apart. Deep enough to reach most of the
 /// search, quick enough not to be in the way.
-const SIGNATURE_DEPTH: u32 = 7;
+const SIGNATURE_DEPTH: u32 = 8;
 
 pub const SPRT_FLAGS: &[&str] = &[
     "pin",
@@ -114,6 +114,13 @@ impl Common {
                 1u64 << 53
             ));
         }
+        let nodes_per_ms: Option<u64> = args.get("node-clock")?;
+        if nodes_per_ms.is_some() && !(control.is_timed() && base_control.is_timed()) {
+            return Err("--node-clock needs a time control such as 4+0.04".into());
+        }
+        if nodes_per_ms == Some(0) {
+            return Err("--node-clock: how many nodes are a millisecond?".into());
+        }
         let book_path = args.text("book").unwrap_or_else(|| DEFAULT_BOOK.into());
         let book = Book::load(&book_path)?;
         let variants = variant_set(&args.text("variants").unwrap_or_else(|| "core".into()))?;
@@ -128,6 +135,7 @@ impl Common {
                 control: [control, base_control],
                 margin: Duration::from_millis(args.or("margin", 30)?),
                 adjudication,
+                nodes_per_ms,
             },
             book,
             book_path,
@@ -137,6 +145,17 @@ impl Common {
             workers: args.or("concurrency", physical_cores())?.max(1),
             pin: args.flag("pin"),
         })
+    }
+}
+
+impl Common {
+    /// Options that every engine gets because of how the match is played.
+    pub fn engine_options(&self) -> Vec<(String, String)> {
+        let clock = self.game.nodes_per_ms;
+        clock
+            .map(|n| ("Nodes per ms".into(), n.to_string()))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -520,7 +539,7 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
 
     // Building engines and measuring their speed disturbs the timed games of
     // others as much as playing does.
-    let timed = common.game.control.iter().any(|c| c.is_timed());
+    let timed = common.game.is_timed();
     let _lock = match (timed, force) {
         (true, false) => Some(MachineLock::acquire()?),
         _ => None,
@@ -539,6 +558,7 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
     for (i, role) in ["new", "base"].into_iter().enumerate() {
         let mut o = shared.clone();
         o.extend(std::mem::replace(&mut options[i], Ok(Vec::new()))?);
+        o.extend(common.engine_options());
         configs.push(EngineConfig {
             name: role.into(),
             path: binaries[i].path.clone(),
@@ -576,6 +596,9 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
         }
     }
     let mut scale = 1.0;
+    if scale_to.is_some() && !timed {
+        return Err("--scale-to-nps is for games that are played by the clock".into());
+    }
     if let Some(reference) = scale_to {
         let nps = signatures[1]
             .as_ref()
@@ -725,11 +748,14 @@ pub fn sprt(mut args: Args, sequential: bool) -> Result<i32, String> {
         binaries[0].label, binaries[1].label
     );
     let [new, base] = common.game.control;
-    let control = if new == base {
+    let mut control = if new == base {
         new.to_string()
     } else {
         format!("{new} against {base}")
     };
+    if let Some(n) = common.game.nodes_per_ms {
+        control += &format!(" with {n} nodes for a millisecond");
+    }
     println!(
         "{control} on {} threads, {} variants, book {} ({} distinct pairs), seed {}",
         common.workers,

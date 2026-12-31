@@ -53,6 +53,7 @@ Options of sprt and match:
   --option name=value    for both engines; --new-option, --base-option for one
   --no-adjudication      --max-plies <n>
   --scale-to-nps <n>     adapt the time control to the speed of this machine
+  --node-clock <n>       clocks count nodes, n for a millisecond, instead of time
   --shard <i>/<n>        play only every n-th pair, for use on several machines
   --from <pair>          leave out the pairs before this one, to extend a test
   --name <text>  --out <dir>  --resume  --ledger <file>

@@ -76,7 +76,9 @@ position icn w 0/100 1 (8|1) K5,1+|k5,8+|R1,1+|p4,7+
 
 `limitless` also understands `bench [depth]`, `perft <depth>` (for boards with borders
 all around), `eval`, `d` (print the position) and `params` (list the tunable
-parameters). Options are `Hash`, `Threads` and `Move Overhead`.
+parameters). Options are `Hash`, `Threads`, `Move Overhead`, and `Nodes per ms`, which
+makes the engine count nodes instead of looking at the clock. The `go` words `ponder`,
+`searchmoves` and `mate` are not supported.
 
 ## Licence
 

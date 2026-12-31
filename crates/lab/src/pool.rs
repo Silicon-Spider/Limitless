@@ -242,6 +242,7 @@ mod tests {
             control: [TimeControl::Depth(1); 2],
             margin: Duration::ZERO,
             adjudication: Adjudication::default(),
+            nodes_per_ms: None,
         }
     }
 

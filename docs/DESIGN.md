@@ -69,7 +69,9 @@ multiplication, since no table could hold them.
 Squares are measured from the centre of mass of the starting position, not from
 the origin. As a consequence the engine plays *exactly* the same no matter where
 on the plane a game takes place; a test moves games by 2^50 squares and compares.
-History tables and stored moves use the same relative coordinates.
+History tables and stored moves use the same relative coordinates. The rules are part
+of the hash and measured in the same way, because the same pieces mean something else
+with a border nearby or a promotion rank further away.
 
 ## Moves: legal ones and useful ones
 
@@ -87,15 +89,21 @@ is made only for quiet moves of sliders:
 > Let a queen travel along a ray and watch which other pieces she attacks or
 > protects *sideways*. That changes only at certain squares: where a line through
 > her new square meets another piece with nothing in between. Between those
-> squares, all destinations are equivalent as far as the next move is concerned.
+> squares, one destination is nearly as good as another.
 
 These special squares can be enumerated exactly. The slider's free path ends at
 its neighbour, and the target can be seen from as far as *its* neighbour in that
 direction; both ends are known from the links, and where the two lines cross is a
-small linear equation. A few more squares are added: short steps for regrouping,
-squares that control the lines next to the enemy king (a king in the open can only
-be fenced in), and squares from which a compound piece could give a knight's
-check.
+small linear equation. Some more squares are added, because attacking and protecting
+is not everything:
+
+* short steps for regrouping;
+* squares that control the lines next to the enemy king (a king in the open can only
+  be fenced in);
+* squares from which a compound piece could give a knight's check;
+* squares between one of our pieces and a slider that attacks it, on lines that the
+  moving slider does not use itself, and squares from which the way of a pawn that is
+  about to promote can be guarded (not at nodes close to the leaves).
 
 How much a move attacks is known as a by-product, and is passed on to move
 ordering.
@@ -135,14 +143,18 @@ weights can be fitted to game results at once (see [TESTING.md](TESTING.md)).
 Two things come on top:
 
 * **Can this be won?** On an open board, a queen cannot mate a lone king, and
-  infinitechess.org ends such games as draws. A lead is scaled by how many pawns
-  would have to promote before the stronger side could mate at all.
+  infinitechess.org ends such games as draws. Other armies are not declared drawn
+  but are just as helpless; a test tries all arrangements of up to two pieces with
+  their king and compares. A lead is scaled by how many pawns would have to promote
+  before the stronger side could mate at all, and if there are no pawns, by how much
+  it is ahead. `lab texel` shows whether these scales agree with the results of games.
 * **Hunting a lone king.** The evaluation lets the king walk in all directions
   within a window of 13 by 13 squares, without stepping into an attack, and counts
   the squares it can reach. A rook on the next rank halves the number, a second one
   on the other side leaves a corridor, and a border, a pair of bishops or a hawk
   count for exactly what they take away. The fewer squares, and the closer the
-  hunters, the better. This covers all kinds of armies without knowing any of them;
+  hunters, the better, provided that the army can mate at all. This covers all kinds
+  of armies without knowing any of them;
   the only special case is a bishop with knights near the corner of a board, where
   the right corner is what counts.
 
@@ -161,7 +173,9 @@ windows and a transposition table, as in any modern engine:
   there is no move from the table.
 * **Extensions**: singular moves, and checks near the horizon.
 * **Quiescence**: captures and promotions that do not lose material, and quiet replies
-  to a check until one of them holds.
+  to a check until one of them holds. If the two best captures at a node do not help,
+  only recaptures are tried after them, or there would be no end to it where dozens of
+  pieces stand close together.
 
 What differs is calibration, because nodes have five to ten times as many moves:
 
@@ -187,12 +201,14 @@ for as long as it takes.
 `rules.rs`, `outcome.rs`, `insufficient.rs`, `attacks.rs`
 
 All rules follow infinitechess.org: win conditions (checkmate, capture of a king or
-of all kings, capture of everything, king of the hill), several or no kings, promotion ranks and
-pieces per side, world borders, the move rule, threefold repetition, and the list
-of material that counts as a draw. They were checked against the website's own code
-as a black box: legal moves in about a thousand random positions with all kinds of
-pieces, the outcome of recorded games, material verdicts, and perft numbers for all
-starting positions.
+of all kings, capture of everything, king of the hill), several or no kings,
+promotion ranks and pieces per side, world borders, the move rule, threefold
+repetition, and the list of material that counts as a draw. They were checked against
+the website's own code as a black box: legal moves in about a thousand random
+positions with all kinds of pieces, thousands of random games from beginning to end,
+material verdicts, and perft numbers for all starting positions. Part of that is
+recorded and repeated by `cargo test`, together with a comparison of 2,500 random
+boards with the simplest possible implementation of the rules.
 
 Every piece of the website is supported, including knightriders, huygens (which
 jump by prime numbers) and roses (which move in circles). Not supported are the 4D

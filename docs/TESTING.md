@@ -126,9 +126,15 @@ matter more in long games (time management, reductions, hash usage) deserve a
 second test at a longer time control, for example `--tc 20+0.2`.
 
 Leave the machine alone during timed tests. By default the lab plays one game per
-*physical* core at a time (`--concurrency`); more would slow the engines down. Node limits
-(`--tc nodes=5000`) make games exactly repeatable and independent of the load,
+*physical* core at a time (`--concurrency`); more would slow the engines down. Node
+limits (`--tc nodes=5000`) make games exactly repeatable and independent of the load,
 but do not notice that a change costs speed.
+
+In between is a clock that counts nodes: with `--tc 4+0.04 --node-clock 200`, two
+hundred nodes are a millisecond for the engines and for the referee. Such games are
+as repeatable as those with a node limit, but they also depend on how an engine
+divides its time. This is the way to test and tune time management, and the only
+one if the machine has other things to do.
 
 ## Rules that keep results honest
 
