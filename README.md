@@ -1,1 +1,83 @@
 # Limitless
+
+An engine for infinite chess, the game played on a board without edges at
+[infinitechess.org](https://www.infinitechess.org), together with the tools to
+make it stronger: a sequential tester (SPRT), automatic tuning, and a suite of
+checks against the official rules.
+
+Written from scratch in Rust, without dependencies.
+
+* **Truly infinite.** Pieces link to their nearest neighbours instead of standing
+  on an array, so distances cost nothing. The engine plays the same game around
+  the origin and a quadrillion squares away from it.
+* **Knows the rules.** All pieces of the website (knightriders, huygens and roses
+  included), several kings or none, world borders, all win conditions, and the
+  draws the website declares. Legal moves have been compared with the website's
+  own code in about a thousand positions.
+* **Built to be measured.** Every change can be tested with one command that
+  builds both versions, plays games with reversed colours from varied openings,
+  and says whether the change is an improvement.
+
+## Quick start
+
+You need [Rust](https://rustup.rs) 1.88 or newer.
+
+```bash
+cargo build --release
+```
+
+Play from the command line (the engine speaks UCI, with moves as `x,y>x,y`):
+
+```bash
+printf 'position variant Classical moves 5,2>5,4\ngo movetime 1000\n' | ./target/release/limitless
+```
+
+See how fast it is on your machine, and its *signature*, which changes if and only
+if its play does:
+
+```bash
+./target/release/limitless bench
+```
+
+Test a change in the working tree against the last commit:
+
+```bash
+./target/release/lab sprt --base HEAD
+```
+
+## Documentation
+
+| | |
+|---|---|
+| [docs/TESTING.md](docs/TESTING.md) | How to test and tune: SPRT, factor matches, SPSA, fitting weights |
+| [docs/DESIGN.md](docs/DESIGN.md) | How the engine works |
+| [web/README.md](web/README.md) | The browser version, and how to plug it into the website |
+| [docs/PROVENANCE.md](docs/PROVENANCE.md) | Where the ideas come from, and why no foreign code is in here |
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `crates/limitless` | The engine: a library and the `limitless` program |
+| `crates/lab` | The `lab` program: matches, SPRT, books, data generation, tuning |
+| `crates/wasm`, `web` | The engine for the browser |
+| `books` | Opening books for tests |
+| `testing` | Results of past tests |
+
+## Protocol
+
+`uci`, `isready`, `ucinewgame`, `setoption`, `go`, `stop` and `quit` work as in
+UCI. Positions are given by variant or in Infinite Chess Notation:
+
+```
+position variant Space moves 4,-30>4,-29
+position icn w 0/100 1 (8|1) K5,1+|k5,8+|R1,1+|p4,7+
+```
+
+`limitless` also understands `bench [depth]`, `perft <depth>`, `eval`, `d` (print
+the position) and `params` (list the tunable parameters). Options are `Hash`,
+`Threads` and `Move Overhead`.
+
+## Licence
+
+None has been chosen yet, so all rights are reserved for the time being.

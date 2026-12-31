@@ -1,0 +1,225 @@
+# Testing and tuning
+
+Everything that is supposed to make Limitless stronger has to prove it by playing.
+This page explains how to run such a test, how to read the result, and how to
+tune. All of it is done by one program, the `lab`:
+
+```bash
+cargo build --release
+```
+
+```bash
+./target/release/lab --help
+```
+
+## A test in one minute
+
+Change something in the engine, do not commit it yet, and let the working tree
+play against the last commit:
+
+```bash
+./target/release/lab sprt --base HEAD --name "my idea"
+```
+
+The lab builds both engines, checks that they really differ, and plays pairs of
+games until the sequential test (SPRT) comes to a decision. The last lines say
+which:
+
+| Verdict | Exit code | Meaning |
+|---|---|---|
+| pass | 0 | The change is an improvement. Commit it. |
+| fail | 1 | It is not. Drop it, and note that it was tried. |
+| inconclusive | 2 | `--max-games` was reached first. Neither of the above. |
+| void | 3 | An engine crashed, played an illegal move or kept losing on time. The numbers mean nothing until that is fixed. |
+| | 4 | The command itself was wrong. |
+
+A run can be interrupted at any time with Ctrl-C and continued with the same
+command plus `--resume --out <folder>`.
+
+## Engines
+
+`--base` and `--new` accept the path of a binary, any git revision (`HEAD~3`,
+`main`, a tag, a commit) or `worktree`, the current state of the files, which is
+the default for `--new`. Revisions are built once and cached in `runs/bin` by the
+content of the engine's source, so testing against an old version costs nothing
+the second time.
+
+Before playing, the lab compares the *bench signatures* of the two engines, the
+number of nodes they need for a fixed set of positions. If the signatures are
+equal, both play exactly the same moves and there is nothing to test; for a pure
+speedup, compare the speed printed by `limitless bench` instead. If they differ
+only for some variants, it says so: a change to knightriders does not have to be
+tested in Classical, and `--variants` can restrict the test to where it matters.
+
+## What is measured
+
+**Pairs.** Every opening is played twice with colours reversed. The two games are
+not independent, since an opening that favours White usually gives each side one
+win, so the unit of observation is the pair, with five possible results: 0, ½, 1,
+1½ or 2 points.
+
+**Normalised Elo.** The bounds are in nElo by default. It measures how large the
+advantage is compared with the noise, so a test costs the same whatever the draw
+rate, which differs a lot between variants. For small differences, one Elo is
+1.1 to 1.6 nElo, more if there are many draws. Use `--model logistic` for bounds
+in ordinary Elo.
+
+**The test.** H0 says the new version is `elo0` stronger, H1 says `elo1`. After
+every pair the log-likelihood ratio (LLR) tells how much better H1 explains the
+results. At +2.94 the change passes, at -2.94 it fails; each of the two errors
+happens in 5% of the cases. The statistics are checked against published results
+of other projects and against an independent high-precision implementation
+(`crates/lab/data/stats_vectors.json`).
+
+## Which bounds, how long
+
+`lab plan` shows what a test costs before it is run. With the default bounds:
+
+```
+$ lab plan --bounds 0,10
+true nElo   chance to pass   games
+      -5.0            0.3%    3535
+      +0.0            5.0%    6398
+      +5.0           50.0%   10465
+     +10.0           95.0%    6398
+     +20.0          100.0%    2369
+```
+
+| Situation | Bounds | Games at a bound |
+|---|---|---|
+| Early on, or a change that should be worth a lot | `0,20` | about 1,600 |
+| Normal (default) | `0,10` | about 6,400 |
+| A mature engine, small gains | `0,5` | about 26,000 |
+| Removing code: it must not be worse | `-10,0` or `-5,0` | as above |
+
+The default time control is 4 s + 0.04 s per side. Games of infinite chess take
+about 150 to 200 plies, so that is around 12 seconds per game. Changes that
+matter more in long games (time management, reductions, hash usage) deserve a
+second test at a longer time control, for example `--tc 20+0.2`.
+
+Leave the machine alone during timed tests, and let the number of games in
+parallel (`--concurrency`) not exceed the number of *physical* cores. Node limits
+(`--tc nodes=5000`) make games exactly repeatable and independent of the load,
+but do not notice that a change costs speed.
+
+## Rules that keep results honest
+
+1. Decide the bounds before the test. Do not change them afterwards.
+2. Never stop a test because it looks good or bad, and never extend one because it
+   looks promising. The SPRT decides when it is over; that is what makes its error
+   rates true.
+3. Inconclusive is not a pass.
+4. If you test ten ideas that are worth nothing, expect one of them to pass every
+   other time. Prefer ideas with a reason behind them, and test again what looks
+   too good.
+5. The Elo estimate at the end of a passed test is too high on average, because
+   tests stop at lucky moments. Measure progress between versions with a separate
+   match of fixed length: `lab match --base v1 --new HEAD --max-games 4000`.
+6. Record failures, too. `--ledger testing/ledger.jsonl` appends one line per
+   finished test.
+
+## Variants and openings
+
+`--variants core` (the default) plays a mix of 12 variants, `wide` 16, `all` every
+variant that is supported; a list of names works as well. Every block of the
+schedule contains each variant equally often in random order, so the mix is
+balanced at any moment.
+
+Openings come from a book, a text file with one opening per line. Which opening is
+played when, and who begins, follows from the seed (`--seed`) and the number of
+the pair alone. So a test can be repeated exactly, split over machines and
+continued after an interruption.
+
+`books/standard.txt` contains 250 openings for each of 16 variants. A book that has
+been used in tests must not be changed; make a new one instead:
+
+```bash
+./target/release/lab book --out books/new.txt --per-variant 250 --seed 7
+```
+
+## Referee
+
+The lab keeps the clock itself, knows the rules, and ends games as
+infinitechess.org would. To save time it also ends games that are decided, but
+only if *both* engines have agreed about that for several moves: a change that
+merely makes the engine more optimistic must not award itself wins.
+
+A time loss counts as a loss. A crash or an illegal move ruins the pair, and with
+it the test: an engine with a bug that strikes once in a thousand games would
+otherwise look a little weaker instead of broken.
+
+The report ends with a table per variant. With a dozen variants, one of them
+looks bad nearly every time. The last line says whether they differ by more than
+chance.
+
+## Splitting a test over several machines
+
+`--shard 3/20` plays every twentieth pair, starting with the third. Shards of one
+test use the same seed, book and settings, and are put together with
+
+```bash
+./target/release/lab merge runs/shard-*
+```
+
+`--scale-to-nps 300000` stretches the time control on slow machines and shortens
+it on fast ones, so that all of them search equally deep.
+
+The workflow *SPRT* (`.github/workflows/sprt.yml`) does all this on GitHub's
+runners; start it from the Actions tab.
+
+## Tuning
+
+Parameters live in tables in the source (`parameters! { ... }` for search, time
+management and piece values; `weights! { ... }` for the evaluation). They are
+constants in normal builds. The lab builds a special version of the engine in
+which they are options.
+
+### Search parameters: factor matches
+
+```bash
+./target/release/lab factor --params "search.*" --pairs 8000 --tc nodes=4000
+```
+
+In every pair, each parameter is raised for one side and lowered for the other,
+at random. A regression then finds the effect of every single one, as precisely
+as if the whole match had been about it alone. The result lists the effects with
+their error margins and proposes new values for those that matter. Write them into
+the source with `lab apply <folder>/result.json`, then confirm the whole set with
+one SPRT.
+
+`lab spsa` is the alternative for polishing many parameters over tens of thousands
+of games. It follows the gradient, so it can travel further, but it needs more
+games and good step sizes.
+
+### Evaluation weights: fitting to games
+
+```bash
+./target/release/lab datagen --games 20000 --nodes 1500 --out runs/data-1
+```
+
+```bash
+./target/release/lab texel runs/data-1 --apply crates/limitless/src/eval/weights.rs
+```
+
+The first command produces games at a small number of nodes per move, the second
+adjusts all weights so that the evaluation predicts their results (and the
+engine's own scores) as well as possible. One game in eight is held out to notice
+overfitting. Then, as always:
+
+```bash
+./target/release/lab sprt --base HEAD --name "new weights"
+```
+
+A better prediction is not yet a stronger engine.
+
+Games from ordinary tests can be used as training data, too: name their folders
+after `texel`.
+
+## Other checks
+
+| Command | Purpose |
+|---|---|
+| `limitless bench` | Node count (signature) and speed. A change that is not meant to affect play must leave the count alone. |
+| `cargo test` | Rules against infinitechess.org's, perft numbers, invariances of evaluation and search, statistics of the lab. |
+| `lab mates` | How well the engine mates a lone king with 38 different armies. Matches hardly ever test this, and on a board without edges it is difficult. |
+| `cargo run --release -p limitless --example speed` | Nanoseconds per call of the building blocks. |
