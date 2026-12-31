@@ -124,6 +124,7 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rng::Rng;
 
     fn secs(s: f64) -> Duration {
         Duration::from_secs_f64(s)
@@ -138,10 +139,37 @@ mod tests {
         Budget::from_clock(Instant::now(), clock, secs(0.01))
     }
 
+    /// Seconds that a search takes whose iterations grow by about 1.6 each, as they
+    /// do in reality, while it changes its mind now and then.
+    fn typical_search(remaining: f64, increment: f64, rng: &mut Rng) -> f64 {
+        let mut b = budget(remaining, increment);
+        b.nodes_per_ms = 1000;
+        let limit = b.hard.unwrap().as_secs_f64();
+        let mut nodes = 20.0 + 100.0 * rng.unit();
+        let mut stability = 0;
+        loop {
+            nodes *= 1.2 + 0.8 * rng.unit();
+            let time = nodes / 1e6;
+            if time > limit {
+                return limit;
+            }
+            stability = if rng.below(6) == 0 { 0 } else { stability + 1 };
+            let progress = Progress {
+                stability,
+                drop: rng.below(60) as i32 - 30,
+                effort: 0.2 + 0.6 * rng.unit(),
+            };
+            if b.is_enough(&progress, nodes as u64) {
+                return time;
+            }
+        }
+    }
+
     /// Plays out the worst case, in which every move uses its hard limit, and
-    /// the ordinary case, for far longer than any real game.
+    /// ordinary games, for far longer than any real game.
     #[test]
     fn the_clock_never_runs_out() {
+        let mut rng = Rng::new(1);
         for (base, inc) in [
             (10.0, 0.1),
             (1.0, 0.01),
@@ -154,18 +182,40 @@ mod tests {
                 let mut left = base;
                 // Without an increment nobody can use the maximum forever.
                 let moves = if worst_case && inc == 0.0 { 100 } else { 400 };
-                for ply in 0..moves {
-                    let b = budget(left, inc);
-                    let used = if worst_case { b.hard } else { b.planned }
-                        .unwrap()
-                        .as_secs_f64();
+                for number in 0..moves {
+                    let used = if worst_case {
+                        budget(left, inc).hard.unwrap().as_secs_f64()
+                    } else {
+                        typical_search(left, inc, &mut rng)
+                    };
                     // Half a millisecond of unforeseen delay per move.
                     left -= used + if inc > 0.0 { 0.0005 } else { 0.0 };
-                    assert!(left > 0.0, "{base}+{inc}: flag fell at move {ply}");
+                    assert!(left > 0.0, "{base}+{inc}: flag fell at move {number}");
                     left += inc;
                 }
             }
         }
+    }
+
+    /// The time has to last for a long game. Most of it used to be gone after 25
+    /// moves, although nobody had meant it to be.
+    #[test]
+    fn there_is_time_for_the_endgame() {
+        let mut rng = Rng::new(2);
+        let mut share = [0.0; 2];
+        for _ in 0..50 {
+            let mut left = 60.0;
+            for number in 1..=80 {
+                left -= typical_search(left, 0.0, &mut rng);
+                match number {
+                    25 => share[0] += left / 60.0 / 50.0,
+                    80 => share[1] += left / 60.0 / 50.0,
+                    _ => {}
+                }
+            }
+        }
+        assert!((0.4..0.7).contains(&share[0]), "{share:?}");
+        assert!((0.08..0.3).contains(&share[1]), "{share:?}");
     }
 
     #[test]
