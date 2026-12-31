@@ -860,9 +860,12 @@ impl Position {
                 self.royal_slides(id, slides, breadth, out);
             }
         }
-        if info.checkers.len() > 1 && !info.irregular {
+        // Two checks on one royal cannot both be answered by another piece. (One
+        // piece checking two royals can be, and is listed once for each.)
+        if info.checkers.len() > 1 && !info.irregular && !info.several_royals {
             return;
         }
+        self.en_passant_captures(breadth, out);
         for &checker in &info.checkers[..] {
             self.captures_of(checker, breadth, out);
             let (c, royal) = (self.node(checker), self.node(info.royal));
@@ -927,9 +930,6 @@ impl Position {
                 k if k.is_royal() => {}
                 _ => out.push(Move::new(id, at, target)),
             }
-        }
-        if self.state().ep.is_some_and(|ep| ep.pawn == target) {
-            self.en_passant_captures(breadth, out);
         }
     }
 
@@ -1006,7 +1006,8 @@ impl Position {
                 self.leaper_moves(id, out, |t| t == NONE);
                 match kind {
                     Kind::Huygen => {
-                        // It can also land between from the side.
+                        // It can land in between from the side, or along the
+                        // line itself by jumping over the royal.
                         for move_axis in 0..2 {
                             if move_axis != axis
                                 && let Some(p) = Self::crossing(node.at, move_axis, axis, key)
@@ -1014,6 +1015,15 @@ impl Position {
                                 && self.attacks(id, p, NONE)
                             {
                                 out.push(Move::new(id, p, NONE));
+                            }
+                        }
+                        if line_key(axis, node.at) == key {
+                            let low = along(axis, a).min(along(axis, b));
+                            for t in low + 1..low + steps.min(100) {
+                                let p = square_on(axis, key, t);
+                                if self.graph.at(p) == NONE && self.attacks(id, p, NONE) {
+                                    out.push(Move::new(id, p, NONE));
+                                }
                             }
                         }
                     }
