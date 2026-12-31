@@ -11,6 +11,7 @@ pub mod piece;
 pub mod position;
 pub mod rng;
 pub mod rules;
+pub mod see;
 pub mod tt;
 pub mod values;
 pub mod variants;
