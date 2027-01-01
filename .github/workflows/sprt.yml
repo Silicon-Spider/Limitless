@@ -31,6 +31,10 @@ name: SPRT
 run-name: ${{ inputs.description || format('{0} against {1}', inputs.new, inputs.base) }}
 
 on:
+  # Only until this file is on the main branch: GitHub lets nobody start a workflow
+  # that it has not seen run. All jobs are skipped.
+  push:
+    branches: [claude/optimistic-feynman-kfrqr8]
   workflow_dispatch:
     inputs:
       description:
@@ -60,9 +64,9 @@ on:
         options: [normalized, logistic]
         default: normalized
       tc:
-        description: Time control, in seconds on a machine of the reference speed
+        description: nodes=3000 is cheap. 4+0.04 is a real clock and costs ten times as much
         type: string
-        default: '4+0.04'
+        default: nodes=3000
       variants:
         description: core, wide, all, or a list like Core,Palace
         type: string
@@ -70,15 +74,15 @@ on:
       games:
         description: Games per shard and wave, an even number
         type: number
-        default: 250
+        default: 200
       shards:
         description: Machines per wave, 2 to 32
         type: number
-        default: 16
+        default: 4
       waves:
         description: Waves before the test gives up, at most 8
         type: number
-        default: 6
+        default: 8
       seed:
         description: Seed of the schedule. Without one, the number of the run is used
         type: string
@@ -111,6 +115,7 @@ env:
 # newer one does not start on an older one.
 jobs:
   prepare:
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
