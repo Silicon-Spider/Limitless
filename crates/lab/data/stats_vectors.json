@@ -1,0 +1,2423 @@
+{
+ "format_version": 1,
+ "title": "Reference values for the Limitless SPRT / Elo / SPSA / Texel library",
+ "conventions": {
+  "order": "all count vectors run from worst to best result for the NEW engine: trinomial [losses, draws, wins]; pentanomial [LL, LD, DD+WL, WD, WW] in pairs",
+  "score": "pair score = mean score of its two games: 0, 1/4, 1/2, 3/4, 1",
+  "variance": "maximum-likelihood variance (divide by n, not n-1)",
+  "games": "games = units for trinomial, 2 x pairs for pentanomial",
+  "regularisation": "LLR only: every zero count is replaced by eps_regularisation and the total is the sum AFTER replacement; score statistics use the raw counts",
+  "llr": "natural logarithm; positive favours elo1",
+  "tolerance": "use relative 1e-6 (absolute 1e-9 near zero); a careful f64 implementation reaches about 1e-10",
+  "exact": "generalised log-likelihood ratio with constrained maximum-likelihood distributions",
+  "log_ratio": "approximation n/2 * ln of the ratio of the variances about the two hypotheses",
+  "normal": "approximation by a normal distribution with the observed variance"
+ },
+ "constants": {
+  "ln10": 2.302585092994046,
+  "nelo_per_t": 347.43558552260146,
+  "z95": 1.9599639845400543,
+  "eps_regularisation": 0.001,
+  "ln19": 2.9444389791664403
+ },
+ "sprt_bounds": [
+  {
+   "id": "bounds_1",
+   "alpha": 0.05,
+   "beta": 0.05,
+   "lower": -2.9444389791664403,
+   "upper": 2.9444389791664403
+  },
+  {
+   "id": "bounds_2",
+   "alpha": 0.05,
+   "beta": 0.1,
+   "lower": -2.2512917986064953,
+   "upper": 2.8903717578961645
+  },
+  {
+   "id": "bounds_3",
+   "alpha": 0.1,
+   "beta": 0.1,
+   "lower": -2.1972245773362196,
+   "upper": 2.1972245773362196
+  },
+  {
+   "id": "bounds_4",
+   "alpha": 0.01,
+   "beta": 0.05,
+   "lower": -2.9856819377004897,
+   "upper": 4.553876891600541
+  }
+ ],
+ "score_stats": [
+  {
+   "id": "tri_even",
+   "kind": "trinomial",
+   "counts": [300, 400, 330],
+   "confidence": 0.95,
+   "note": "plain example, L/D/W",
+   "expected": {
+    "units": 1030,
+    "games": 1030,
+    "mean": 0.5145631067961165,
+    "var_unit": 0.1527005372796682,
+    "stderr_mean": 0.012175916754610794,
+    "sigma_per_game": 0.3907691611164681,
+    "elo": 10.122346105908097,
+    "elo_lo": -6.46391722544687,
+    "elo_hi": 26.754898458770917,
+    "elo_err": 16.609407842108894,
+    "nelo": 12.948159783849645,
+    "nelo_err": 21.217967358465746,
+    "los": 0.8841631035342601,
+    "nelo_err_refined": 21.240409326670562,
+    "draw_ratio": 0.3883495145631068
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 1.0585342322917808e-49
+   }
+  },
+  {
+   "id": "tri_openbench",
+   "kind": "trinomial",
+   "counts": [1030, 1959, 1197],
+   "confidence": 0.95,
+   "note": "published OpenBench example seen as single games",
+   "expected": {
+    "units": 4186,
+    "games": 4186,
+    "mean": 0.5199474438604873,
+    "var_unit": 0.13260496618195158,
+    "stderr_mean": 0.005628339454262757,
+    "sigma_per_game": 0.3641496480596289,
+    "elo": 13.86826438614538,
+    "elo_lo": 6.196198534781522,
+    "elo_hi": 21.553873842888613,
+    "elo_err": 7.678837654053546,
+    "nelo": 19.03187844414116,
+    "nelo_err": 10.52501630521093,
+    "los": 0.9998030282105854,
+    "nelo_err_refined": 10.546143745494875,
+    "draw_ratio": 0.4679885332059245
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 6.167207975094171e-50
+   }
+  },
+  {
+   "id": "tri_small",
+   "kind": "trinomial",
+   "counts": [10, 20, 25],
+   "confidence": 0.95,
+   "note": "small sample",
+   "expected": {
+    "units": 55,
+    "games": 55,
+    "mean": 0.6363636363636364,
+    "var_unit": 0.14049586776859505,
+    "stderr_mean": 0.050541768103869934,
+    "sigma_per_game": 0.37482778414706003,
+    "elo": 97.21521947451778,
+    "elo_lo": 25.969445790954133,
+    "elo_hi": 177.59465664054906,
+    "elo_err": 75.81260542479747,
+    "nelo": 126.3982603418827,
+    "nelo_err": 91.82079413823284,
+    "los": 0.9965125313568507,
+    "nelo_err_refined": 100.98167059108016,
+    "draw_ratio": 0.36363636363636365
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 3.787440907408717e-50
+   }
+  },
+  {
+   "id": "tri_lopsided",
+   "kind": "trinomial",
+   "counts": [5, 3, 42],
+   "confidence": 0.95,
+   "note": "large difference: strongly asymmetric interval",
+   "expected": {
+    "units": 50,
+    "games": 50,
+    "mean": 0.87,
+    "var_unit": 0.0981,
+    "stderr_mean": 0.0442944691807002,
+    "sigma_per_game": 0.3132091952673165,
+    "elo": 330.2303601247127,
+    "elo_lo": 223.1094371512314,
+    "elo_hi": 538.2003929622125,
+    "elo_err": 157.54547790549057,
+    "nelo": 410.4322880228571,
+    "nelo_err": 96.30246133818859,
+    "los": 1.0,
+    "nelo_err_refined": 222.85484530797154,
+    "draw_ratio": 0.06
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 1.0733733233432568e-50
+   }
+  },
+  {
+   "id": "tri_drawish",
+   "kind": "trinomial",
+   "counts": [900, 8200, 960],
+   "confidence": 0.95,
+   "note": "very drawish",
+   "expected": {
+    "units": 10060,
+    "games": 10060,
+    "mean": 0.5029821073558648,
+    "var_unit": 0.04621377105162267,
+    "stderr_mean": 0.0021433185063921808,
+    "sigma_per_game": 0.21497388458048264,
+    "elo": 2.072205001512124,
+    "elo_lo": -0.8468548789238334,
+    "elo_hi": 4.991557464701654,
+    "elo_err": 2.9192061718127436,
+    "nelo": 4.81960968095291,
+    "nelo_err": 6.789274981199721,
+    "los": 0.9179404220996857,
+    "nelo_err_refined": 6.788420803686322,
+    "draw_ratio": 0.8151093439363817
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 1.9126009126547724e-48
+   }
+  },
+  {
+   "id": "tri_losing",
+   "kind": "trinomial",
+   "counts": [420, 610, 330],
+   "confidence": 0.95,
+   "note": "negative result",
+   "expected": {
+    "units": 1360,
+    "games": 1360,
+    "mean": 0.46691176470588236,
+    "var_unit": 0.13677281574394465,
+    "stderr_mean": 0.010028372094739382,
+    "sigma_per_game": 0.3698280894469005,
+    "elo": -23.02571251160721,
+    "elo_lo": -36.78678166260617,
+    "elo_hi": -9.33644224195534,
+    "elo_err": 13.725169710325414,
+    "nelo": -31.084795155809708,
+    "nelo_err": 18.465154046554535,
+    "los": 0.0004843512523323507,
+    "nelo_err_refined": 18.567464702373297,
+    "draw_ratio": 0.4485294117647059
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 1.5627817924344649e-49
+   }
+  },
+  {
+   "id": "penta_openbench",
+   "kind": "pentanomial",
+   "counts": [130, 455, 782, 570, 156],
+   "confidence": 0.95,
+   "note": "published OpenBench example; printed Elo 13.87 +- 7.58",
+   "expected": {
+    "units": 2093,
+    "games": 4186,
+    "mean": 0.5199474438604873,
+    "var_unit": 0.06437156914420672,
+    "stderr_mean": 0.005545777401518981,
+    "sigma_per_game": 0.35880794067079036,
+    "elo": 13.86826438614538,
+    "elo_lo": 6.308678069658225,
+    "elo_hi": 21.44099969291991,
+    "elo_err": 7.5661608116308425,
+    "nelo": 19.315213103676527,
+    "nelo_err": 10.52501630521093,
+    "los": 0.999838965719136,
+    "nelo_err_refined": 10.573912981622112,
+    "pairs_ratio": 1.241025641025641,
+    "center_ratio": 0.37362637362637363
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 6.420653082241799e-50
+   }
+  },
+  {
+   "id": "penta_sf_stc",
+   "kind": "pentanomial",
+   "counts": [758, 38802, 84253, 39511, 772],
+   "confidence": 0.95,
+   "note": "published Stockfish STC test",
+   "expected": {
+    "units": 164096,
+    "games": 328192,
+    "mean": 0.501122818350234,
+    "var_unit": 0.03215712522376517,
+    "stderr_mean": 0.00044267970412606086,
+    "sigma_per_game": 0.2536025442449865,
+    "elo": 0.7802154134119037,
+    "elo_lo": 0.17731868161044312,
+    "elo_hi": 1.3831168439908015,
+    "elo_err": 0.6028990811901791,
+    "nelo": 1.5382615821559784,
+    "nelo_err": 1.188662040986438,
+    "los": 0.9944002642199837,
+    "nelo_err_refined": 1.188689453727559,
+    "pairs_ratio": 1.0182760364004044,
+    "center_ratio": 0.5134372562402496
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 3.2577011498299744e-48
+   }
+  },
+  {
+   "id": "penta_mid",
+   "kind": "pentanomial",
+   "counts": [40, 200, 520, 240, 60],
+   "confidence": 0.95,
+   "note": "",
+   "expected": {
+    "units": 1060,
+    "games": 2120,
+    "mean": 0.5188679245283019,
+    "var_unit": 0.04917230331078676,
+    "stderr_mean": 0.006810944529764919,
+    "sigma_per_game": 0.31359943657725775,
+    "elo": 13.117005358522992,
+    "elo_lo": 3.8349541571738235,
+    "elo_hi": 22.4178141927609,
+    "elo_err": 9.291430017793537,
+    "nelo": 20.90369956539079,
+    "nelo_err": 14.789532934784907,
+    "los": 0.9971992165384082,
+    "nelo_err_refined": 14.807982088053658,
+    "pairs_ratio": 1.25,
+    "center_ratio": 0.49056603773584906
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 1.5472251852881093e-49
+   }
+  },
+  {
+   "id": "penta_horde",
+   "kind": "pentanomial",
+   "counts": [5, 60, 850, 70, 15],
+   "confidence": 0.95,
+   "note": "most pairs split 1-1 (lopsided start position)",
+   "expected": {
+    "units": 1000,
+    "games": 2000,
+    "mean": 0.5075,
+    "var_unit": 0.01306875,
+    "stderr_mean": 0.0036150726133786027,
+    "sigma_per_game": 0.16167096214224744,
+    "elo": 5.211924700647996,
+    "elo_lo": 0.28808522911507367,
+    "elo_hi": 10.13785861501107,
+    "elo_err": 4.9248866929479975,
+    "nelo": 16.117717473140335,
+    "nelo_err": 15.226756105449143,
+    "los": 0.9809903743683214,
+    "nelo_err_refined": 14.926408400467821,
+    "pairs_ratio": 1.3076923076923077,
+    "center_ratio": 0.85
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 2.0086193294687146e-48
+   }
+  },
+  {
+   "id": "penta_losing",
+   "kind": "pentanomial",
+   "counts": [220, 900, 1900, 800, 180],
+   "confidence": 0.95,
+   "note": "negative result",
+   "expected": {
+    "units": 4000,
+    "games": 8000,
+    "mean": 0.48875,
+    "var_unit": 0.0514359375,
+    "stderr_mean": 0.003585942606205515,
+    "sigma_per_game": 0.3207364572355316,
+    "elo": -7.818620244589998,
+    "elo_lo": -12.706738877775777,
+    "elo_hi": -2.9335945794934966,
+    "elo_err": 4.8865721491411405,
+    "nelo": -12.18648597299609,
+    "nelo_err": 7.613378052724571,
+    "los": 0.0008527019539420167,
+    "nelo_err_refined": 7.61957069641278,
+    "pairs_ratio": 0.875,
+    "center_ratio": 0.475
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 6.122002594535855e-49
+   }
+  },
+  {
+   "id": "penta_strong",
+   "kind": "pentanomial",
+   "counts": [1, 4, 15, 40, 60],
+   "confidence": 0.95,
+   "note": "large difference",
+   "expected": {
+    "units": 120,
+    "games": 240,
+    "mean": 0.8208333333333333,
+    "var_unit": 0.047065972222222224,
+    "stderr_mean": 0.019804454932796943,
+    "sigma_per_game": 0.30680929654175154,
+    "elo": 264.3991082328026,
+    "elo_lo": 221.91774848198756,
+    "elo_hi": 314.84276682983636,
+    "elo_err": 46.46250917392441,
+    "nelo": 363.31662136145735,
+    "nelo_err": 43.9558586818292,
+    "los": 1.0,
+    "nelo_err_refined": 93.04421437034713,
+    "pairs_ratio": 20.0,
+    "center_ratio": 0.125
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 7.36322443566611e-51
+   }
+  },
+  {
+   "id": "penta_zero_cells",
+   "kind": "pentanomial",
+   "counts": [0, 3, 20, 5, 1],
+   "confidence": 0.95,
+   "note": "empty cell; no regularisation is applied to score statistics",
+   "expected": {
+    "units": 29,
+    "games": 58,
+    "mean": 0.5344827586206896,
+    "var_unit": 0.024673008323424495,
+    "stderr_mean": 0.029168362834806373,
+    "sigma_per_game": 0.22213963321939872,
+    "elo": 23.999171870114147,
+    "elo_lo": -15.774804759660277,
+    "elo_hi": 64.41414539374576,
+    "elo_err": 40.09447507670302,
+    "nelo": 53.93246247049094,
+    "nelo_err": 89.41459062738697,
+    "los": 0.8814362801920852,
+    "nelo_err_refined": 83.99721309776277,
+    "pairs_ratio": 2.0,
+    "center_ratio": 0.6896551724137931
+   },
+   "check": {
+    "method": "exact rational moments, root finding for the logistic curve, quadrature for z and LOS",
+    "max_rel_diff": 4.201926161380519e-50
+   }
+  }
+ ],
+ "sprt_llr": [
+  {
+   "id": "p_small_norm",
+   "kind": "pentanomial",
+   "counts": [10, 60, 160, 75, 15],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "small test",
+   "expected": {
+    "exact": 0.9230588871455032,
+    "log_ratio": 0.9248036301828867,
+    "normal": 0.9273382842028774
+   },
+   "mle_h0": [0.03968636993915884, 0.20979913040304976, 0.5, 0.2118571290342153, 0.03865737062357607],
+   "mle_h1": [0.035721214337195245, 0.19982807991807602, 0.5005163921031536, 0.22177477321607814, 0.042159540425497],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 0.9230588871455032,
+    "max_rel_diff": 5.780795193162296e-46
+   }
+  },
+  {
+   "id": "p_small_logi",
+   "kind": "pentanomial",
+   "counts": [10, 60, 160, 75, 15],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "small test",
+   "expected": {
+    "exact": 1.2418006936136758,
+    "log_ratio": 1.2423546798062584,
+    "normal": 1.2479155115078067
+   },
+   "mle_h0": [0.03968636993915884, 0.20979913040304976, 0.5, 0.2118571290342153, 0.03865737062357607],
+   "mle_h1": [0.03317752449672445, 0.19327129870065793, 0.5008138003617945, 0.22829966852354477, 0.04443770791727834],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 1.2418006936136758,
+    "max_rel_diff": 7.016595335878623e-49
+   }
+  },
+  {
+   "id": "p_mid_gain_norm",
+   "kind": "pentanomial",
+   "counts": [40, 200, 520, 240, 60],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "moderate gain",
+   "expected": {
+    "exact": 1.6108935852119664,
+    "log_ratio": 1.611473668496512,
+    "normal": 1.6160783179476719
+   },
+   "mle_h0": [0.046622159161288965, 0.20855480089798936, 0.49056603773584906, 0.2067148851891779, 0.04754211701569469],
+   "mle_h1": [0.04435280040797503, 0.20377762266562627, 0.4908885294917804, 0.2113821525786366, 0.0495988948559817],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 1.6108935852119664,
+    "max_rel_diff": 4.348382671899408e-46
+   }
+  },
+  {
+   "id": "p_mid_gain_logi",
+   "kind": "pentanomial",
+   "counts": [40, 200, 520, 240, 60],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "moderate gain",
+   "expected": {
+    "exact": 2.358187756791417,
+    "log_ratio": 2.3566946403214635,
+    "normal": 2.3684869309654424
+   },
+   "mle_h0": [0.046622159161288965, 0.20855480089798936, 0.49056603773584906, 0.2067148851891779, 0.04754211701569469],
+   "mle_h1": [0.042888271940513874, 0.20091926625241205, 0.4914035128408721, 0.2141017609627585, 0.05068718800344344],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 2.358187756791417,
+    "max_rel_diff": 1.0608602989484406e-48
+   }
+  },
+  {
+   "id": "p_mid_simpl_norm",
+   "kind": "pentanomial",
+   "counts": [40, 200, 520, 240, 60],
+   "model": "normalized",
+   "elo0": -5.0,
+   "elo1": 0.0,
+   "note": "same data, non-regression bounds",
+   "expected": {
+    "exact": 2.048309891136156,
+    "log_ratio": 2.0457537825787613,
+    "normal": 2.055141755221664
+   },
+   "mle_h0": [0.04898273627650257, 0.21334581356390173, 0.49004179776209483, 0.20207451621690595, 0.04555513618059495],
+   "mle_h1": [0.046622159161288965, 0.20855480089798936, 0.49056603773584906, 0.2067148851891779, 0.04754211701569469],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 2.048309891136156,
+    "max_rel_diff": 5.265906936603803e-46
+   }
+  },
+  {
+   "id": "p_mid_simpl_logi",
+   "kind": "pentanomial",
+   "counts": [40, 200, 520, 240, 60],
+   "model": "logistic",
+   "elo0": -5.0,
+   "elo1": 0.0,
+   "note": "same data, non-regression bounds",
+   "expected": {
+    "exact": 3.450345048395103,
+    "log_ratio": 3.448180969992665,
+    "normal": 3.4844678623667935
+   },
+   "mle_h0": [0.05084249281357947, 0.21613056980567702, 0.4887265736633969, 0.1995654988380629, 0.044734864879283735],
+   "mle_h1": [0.046622159161288965, 0.20855480089798936, 0.49056603773584906, 0.2067148851891779, 0.04754211701569469],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 3.450345048395103,
+    "max_rel_diff": 8.180166024757991e-49
+   }
+  },
+  {
+   "id": "p_losing_norm",
+   "kind": "pentanomial",
+   "counts": [220, 900, 1900, 800, 180],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "clear loss, H0 accepted",
+   "expected": {
+    "exact": -4.859977771766429,
+    "log_ratio": -4.857709867185787,
+    "normal": -4.8666407643622165
+   },
+   "mle_h0": [0.04959193518224857, 0.21336607639132207, 0.475, 0.21153403009703947, 0.050507958329389875],
+   "mle_h1": [0.04749838076335874, 0.2086303843718082, 0.47466240718818625, 0.21629079525488393, 0.05291803242176289],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": -4.859977771766429,
+    "max_rel_diff": 6.7618396684061505e-46
+   }
+  },
+  {
+   "id": "p_losing_logi",
+   "kind": "pentanomial",
+   "counts": [220, 900, 1900, 800, 180],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "clear loss, H0 accepted",
+   "expected": {
+    "exact": -8.266373749395164,
+    "log_ratio": -8.270238716974507,
+    "normal": -8.307753280615618
+   },
+   "mle_h0": [0.04959193518224857, 0.21336607639132207, 0.475, 0.21153403009703947, 0.050507958329389875],
+   "mle_h1": [0.046586991125458145, 0.20612428254151935, 0.47378624835088456, 0.21892636433563467, 0.054576113646503284],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": -8.266373749395164,
+    "max_rel_diff": 3.9834227469747744e-49
+   }
+  },
+  {
+   "id": "p_openbench_norm",
+   "kind": "pentanomial",
+   "counts": [130, 455, 782, 570, 156],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "published OpenBench example",
+   "expected": {
+    "exact": 2.899906388336385,
+    "log_ratio": 2.9086037108758447,
+    "normal": 2.9155668749288135
+   },
+   "mle_h0": [0.07336551621597052, 0.2354493809528158, 0.37362637362637363, 0.2529370450249232, 0.06462168417991683],
+   "mle_h1": [0.07031253170718418, 0.23078691453597946, 0.37384684995111905, 0.25796077798170747, 0.06709292582400984],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 2.899906388336385,
+    "max_rel_diff": 9.861677276714476e-46
+   },
+   "published_llr": 2.9
+  },
+  {
+   "id": "p_openbench_logi",
+   "kind": "pentanomial",
+   "counts": [130, 455, 782, 570, 156],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "published OpenBench example",
+   "expected": {
+    "exact": 3.7945881749946824,
+    "log_ratio": 3.808375749061614,
+    "normal": 3.8249524749690273
+   },
+   "mle_h0": [0.07336551621597052, 0.2354493809528158, 0.37362637362637363, 0.2529370450249232, 0.06462168417991683],
+   "mle_h1": [0.06900585356294149, 0.22899235300797086, 0.37415665064854986, 0.25990589859101615, 0.06793924418952162],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 3.7945881749946824,
+    "max_rel_diff": 6.987273638502744e-49
+   }
+  },
+  {
+   "id": "p_sf_stc_norm",
+   "kind": "pentanomial",
+   "counts": [758, 38802, 84253, 39511, 772],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "note": "published Stockfish STC test",
+   "expected": {
+    "exact": 2.9267878268115175,
+    "log_ratio": 2.926834280562483,
+    "normal": 2.9268655518495175
+   },
+   "mle_h0": [0.004701320532911319, 0.2385413123263823, 0.5134372562402496, 0.2386962684087086, 0.004623842491748169],
+   "mle_h1": [0.004594859307496329, 0.23583588161662145, 0.5134333282973367, 0.24140690237030435, 0.004729028408241171],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 2.9267878268115175,
+    "max_rel_diff": 3.816132122098664e-44
+   },
+   "published_llr": 2.93
+  },
+  {
+   "id": "p_sf_stc_logi",
+   "kind": "pentanomial",
+   "counts": [758, 38802, 84253, 39511, 772],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "note": "published Stockfish STC test",
+   "expected": {
+    "exact": -4.6455409110768136,
+    "log_ratio": -4.645003724587017,
+    "normal": -4.645317324104535
+   },
+   "mle_h0": [0.004701320532911319, 0.2385413123263823, 0.5134372562402496, 0.2386962684087086, 0.004623842491748169],
+   "mle_h1": [0.00449583056045846, 0.23323945169266438, 0.5133565993872345, 0.2440723256064602, 0.004835792753182435],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": -4.6455409110768136,
+    "max_rel_diff": 5.009598952884986e-47
+   }
+  },
+  {
+   "id": "p_sf_ltc_norm",
+   "kind": "pentanomial",
+   "counts": [19, 6089, 15803, 6441, 22],
+   "model": "normalized",
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "note": "published Stockfish LTC test",
+   "expected": {
+    "exact": 2.9471124507275106,
+    "log_ratio": 2.9474458547483255,
+    "normal": 2.9477102647700817
+   },
+   "mle_h0": [0.0007052353719137522, 0.2201491368100029, 0.5569630870435236, 0.2214442108942529, 0.0007383298803068788],
+   "mle_h1": [0.0006878022666999171, 0.21745429669283756, 0.5569781748782092, 0.22412368223467047, 0.0007560439275828339],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 2.9471124507275106,
+    "max_rel_diff": 3.827100664877366e-45
+   },
+   "published_llr": 2.95
+  },
+  {
+   "id": "p_sf_ltc_logi",
+   "kind": "pentanomial",
+   "counts": [19, 6089, 15803, 6441, 22],
+   "model": "logistic",
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "note": "published Stockfish LTC test",
+   "expected": {
+    "exact": 2.908524463883827,
+    "log_ratio": 2.908669899993359,
+    "normal": 2.9089885572270098
+   },
+   "mle_h0": [0.0007001574762854681, 0.21938794854908072, 0.5569884512508246, 0.22218039256671338, 0.0007430501570958257],
+   "mle_h1": [0.0006643195431332981, 0.21373794195915918, 0.5569217613907839, 0.22789446470591648, 0.0007815124010071713],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 2.908524463883827,
+    "max_rel_diff": 1.325481654257445e-47
+   }
+  },
+  {
+   "id": "p_sf_simpl_norm",
+   "kind": "pentanomial",
+   "counts": [3, 4570, 15849, 4747, 1],
+   "model": "normalized",
+   "elo0": -1.75,
+   "elo1": 0.25,
+   "note": "published Stockfish simplification test",
+   "expected": {
+    "exact": 2.938327659015024,
+    "log_ratio": 2.9382136339627736,
+    "normal": 2.9385401118211134
+   },
+   "mle_h0": [0.00012675607455647433, 0.1871790373548642, 0.6296369009847997, 0.1830198683864922, 3.7437199287409045e-05],
+   "mle_h1": [0.00012335797365320208, 0.18468361222699742, 0.629681478577013, 0.18547311545626854, 3.843576606788681e-05],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 2.938327659015024,
+    "max_rel_diff": 8.739398972710365e-45
+   },
+   "published_llr": 2.94
+  },
+  {
+   "id": "p_sf_simpl_logi",
+   "kind": "pentanomial",
+   "counts": [3, 4570, 15849, 4747, 1],
+   "model": "logistic",
+   "elo0": -1.75,
+   "elo1": 0.25,
+   "note": "published Stockfish simplification test",
+   "expected": {
+    "exact": 8.742893596669878,
+    "log_ratio": 8.742780770138998,
+    "normal": 8.746514866951475
+   },
+   "mle_h0": [0.0001311064610081864, 0.19016410763600664, 0.6293885787182099, 0.18027981840200996, 3.63887827653356e-05],
+   "mle_h1": [0.00012279125158078016, 0.18426982044982115, 0.6296914691740157, 0.18587731986143444, 3.8599263147873854e-05],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 8.742893596669878,
+    "max_rel_diff": 9.782627430754458e-48
+   }
+  },
+  {
+   "id": "p_horde_norm",
+   "kind": "pentanomial",
+   "counts": [5, 60, 850, 70, 15],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "most pairs split 1-1",
+   "expected": {
+    "exact": 1.8671495760443617,
+    "log_ratio": 1.839767061886347,
+    "normal": 1.8420314144898566
+   },
+   "mle_h0": [0.007054598194200488, 0.0702264621073258, 0.85, 0.06110222090122065, 0.011616718797253062],
+   "mle_h1": [0.00570007193915024, 0.06377300273437451, 0.8504422389010574, 0.0664697322276443, 0.013614954197773501],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 1.8671495760443617,
+    "max_rel_diff": 2.731231619892783e-44
+   }
+  },
+  {
+   "id": "p_horde_logi",
+   "kind": "pentanomial",
+   "counts": [5, 60, 850, 70, 15],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "most pairs split 1-1",
+   "expected": {
+    "exact": 0.44549057306459017,
+    "log_ratio": 0.3359869291204587,
+    "normal": 0.3373197231417462
+   },
+   "mle_h0": [0.007054598194200488, 0.0702264621073258, 0.85, 0.06110222090122065, 0.011616718797253062],
+   "mle_h1": [0.003989472499970936, 0.053088344219391466, 0.8440204118316019, 0.07918751701474337, 0.019714254434292294],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 0.44549057306459017,
+    "max_rel_diff": 4.031730397405167e-48
+   }
+  },
+  {
+   "id": "p_big_gain_norm",
+   "kind": "pentanomial",
+   "counts": [8, 40, 95, 110, 47],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 20.0,
+   "note": "young engine, large gain",
+   "expected": {
+    "exact": 9.68648571736612,
+    "log_ratio": 10.065565810818534,
+    "normal": 11.115348109788776
+   },
+   "mle_h0": [0.11342866739013419, 0.21590758065579388, 0.31666666666666665, 0.2652292551387483, 0.08876783014865697],
+   "mle_h1": [0.09198152861962096, 0.20532979325240766, 0.32139390920223954, 0.282550732424009, 0.09874403650172284],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 9.68648571736612,
+    "max_rel_diff": 2.462903843072818e-41
+   }
+  },
+  {
+   "id": "p_big_gain_logi",
+   "kind": "pentanomial",
+   "counts": [8, 40, 95, 110, 47],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 20.0,
+   "note": "young engine, large gain",
+   "expected": {
+    "exact": 12.096473288900384,
+    "log_ratio": 12.715822845291903,
+    "normal": 15.189071794125592
+   },
+   "mle_h0": [0.11342866739013419, 0.21590758065579388, 0.31666666666666665, 0.2652292551387483, 0.08876783014865697],
+   "mle_h1": [0.08075036842631049, 0.2061083709316603, 0.32863493016905954, 0.2864012975925836, 0.09810503288038609],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 12.096473288900384,
+    "max_rel_diff": 8.484635349190288e-50
+   }
+  },
+  {
+   "id": "p_wide_norm",
+   "kind": "pentanomial",
+   "counts": [2, 9, 30, 25, 9],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 50.0,
+   "note": "very wide bounds, few pairs",
+   "expected": {
+    "exact": 4.387086203619967,
+    "log_ratio": 4.685784649953206,
+    "normal": 4.955355107258434
+   },
+   "mle_h0": [0.09752338305730317, 0.18846608070272203, 0.4, 0.24450822566262126, 0.06950231057735355],
+   "mle_h1": [0.05435593740154252, 0.15893412337246193, 0.4084418169282713, 0.2864921538594669, 0.09177596843825736],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 4.387086203619967,
+    "max_rel_diff": 1.5080457171342238e-45
+   }
+  },
+  {
+   "id": "p_wide_logi",
+   "kind": "pentanomial",
+   "counts": [2, 9, 30, 25, 9],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 50.0,
+   "note": "very wide bounds, few pairs",
+   "expected": {
+    "exact": 5.462990750268187,
+    "log_ratio": 5.713357477237846,
+    "normal": 6.2629406808764845
+   },
+   "mle_h0": [0.09752338305730317, 0.18846608070272203, 0.4, 0.24450822566262126, 0.06950231057735355],
+   "mle_h1": [0.03735502085565907, 0.1430197633614977, 0.41484362682848597, 0.305980903202373, 0.09880068575198428],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 5.462990750268187,
+    "max_rel_diff": 2.7312559732237716e-50
+   }
+  },
+  {
+   "id": "p_pole_norm",
+   "kind": "pentanomial",
+   "counts": [4, 17, 11, 3, 1],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "first Newton step from theta=0 lands on the pole theta=-2 for H0: catches fake convergence",
+   "expected": {
+    "exact": -0.3573759717568874,
+    "log_ratio": -0.3852834881816178,
+    "normal": -0.46184345643099134
+   },
+   "mle_h0": [0.060933930136656725, 0.3344979394834956, 0.3055555555555556, 0.1416593498917752, 0.1573532249325169],
+   "mle_h1": [0.05939066403099309, 0.3292456025861158, 0.3040164975420122, 0.1428719012427936, 0.16447533459808533],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": -0.3573759717568874,
+    "max_rel_diff": 6.15756945813131e-46
+   }
+  },
+  {
+   "id": "p_pole_logi",
+   "kind": "pentanomial",
+   "counts": [4, 17, 11, 3, 1],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "first Newton step from theta=0 lands on the pole theta=-2 for H0: catches fake convergence",
+   "expected": {
+    "exact": -0.432640534987323,
+    "log_ratio": -0.5237696000351423,
+    "normal": -0.735873867552519
+   },
+   "mle_h0": [0.060933930136656725, 0.3344979394834956, 0.3055555555555556, 0.1416593498917752, 0.1573532249325169],
+   "mle_h1": [0.059772437033906924, 0.32895018285041466, 0.30187735908354735, 0.14152465830982808, 0.167875362722303],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": -0.432640534987323,
+    "max_rel_diff": 5.266539553202832e-50
+   }
+  },
+  {
+   "id": "p_zero_cells_norm",
+   "kind": "pentanomial",
+   "counts": [0, 3, 20, 5, 1],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "one empty cell, regularised",
+   "expected": {
+    "exact": 0.24423446403014437,
+    "log_ratio": 0.23032735038117888,
+    "normal": 0.2349352859190183
+   },
+   "mle_h0": [0.00013525821728991284, 0.16486113429346588, 0.6896313920209648, 0.12561278020851308, 0.019759435259766315],
+   "mle_h1": [0.0001007827793615809, 0.15226820681235653, 0.6922711636535753, 0.13337837066660094, 0.021981476088105592],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 0.24423446403014437,
+    "max_rel_diff": 4.810601279612275e-45
+   }
+  },
+  {
+   "id": "p_zero_cells_logi",
+   "kind": "pentanomial",
+   "counts": [0, 3, 20, 5, 1],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "one empty cell, regularised",
+   "expected": {
+    "exact": 0.4924523800052194,
+    "log_ratio": 0.44664661842311343,
+    "normal": 0.46100450006133176
+   },
+   "mle_h0": [0.00013525821728991284, 0.16486113429346588, 0.6896313920209648, 0.12561278020851308, 0.019759435259766315],
+   "mle_h1": [6.211855988732624e-05, 0.13411308477962972, 0.6983212015650802, 0.14322113162740663, 0.024282463467996184],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 0.4924523800052194,
+    "max_rel_diff": 8.377698251337386e-50
+   }
+  },
+  {
+   "id": "p_all_wins_norm",
+   "kind": "pentanomial",
+   "counts": [0, 0, 0, 0, 12],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "degenerate: only WW pairs",
+   "expected": {
+    "exact": 0.4784022081659009,
+    "log_ratio": 0.02441534321912499,
+    "normal": 19.532479169855232
+   },
+   "mle_h0": [0.49981952466166074, 0.00016658336495917216, 8.330556481172943e-05, 5.554012885612251e-05, 0.49987504627971224],
+   "mle_h1": [0.47948429792407277, 0.00016822459527868886, 8.496533926042238e-05, 5.72170786052257e-05, 0.5202052950627829],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 0.4784022081659009,
+    "max_rel_diff": 1.4333907471439735e-36
+   }
+  },
+  {
+   "id": "p_all_wins_logi",
+   "kind": "pentanomial",
+   "counts": [0, 0, 0, 0, 12],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "degenerate: only WW pairs",
+   "expected": {
+    "exact": 0.3404738072186521,
+    "log_ratio": 0.35039701882771207,
+    "normal": 544.8035005993742
+   },
+   "mle_h0": [0.49981952466166074, 0.00016658336495917216, 8.330556481172943e-05, 5.554012885612251e-05, 0.49987504627971224],
+   "mle_h1": [0.4854271495711137, 0.0001713741571086277, 8.570220661568628e-05, 5.713816699328629e-05, 0.5142586358981687],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 0.3404738072186521,
+    "max_rel_diff": 6.334843382642636e-48
+   }
+  },
+  {
+   "id": "p_all_draws_norm",
+   "kind": "pentanomial",
+   "counts": [0, 0, 12, 0, 0],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "degenerate: only 1-1 pairs; the two approximations break down for the logistic model",
+   "expected": {
+    "exact": -0.0033480244927220327,
+    "log_ratio": -0.002485835754753058,
+    "normal": -0.0024860931608665115
+   },
+   "mle_h0": [8.330556481172943e-05, 8.330556481172943e-05, 0.9996667777407531, 8.330556481172943e-05, 8.330556481172943e-05],
+   "mle_h1": [2.644359284033698e-05, 4.371477269815667e-05, 0.999336800527014, 0.0001918079431050068, 0.0004012331643424888],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": -0.0033480244927220327,
+    "max_rel_diff": 1.6912039699327495e-41
+   }
+  },
+  {
+   "id": "p_all_draws_logi",
+   "kind": "pentanomial",
+   "counts": [0, 0, 12, 0, 0],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "degenerate: only 1-1 pairs; the two approximations break down for the logistic model",
+   "expected": {
+    "exact": -0.1682346068713339,
+    "log_ratio": -4.1431391902081165,
+    "normal": -5.967788469418679
+   },
+   "mle_h0": [8.330556481172943e-05, 8.330556481172943e-05, 0.9996667777407531, 8.330556481172943e-05, 8.330556481172943e-05],
+   "mle_h1": [4.1174397413699784e-05, 5.4846838210301234e-05, 0.9853635702203811, 0.00016329461874643552, 0.01437711392524843],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": -0.1682346068713339,
+    "max_rel_diff": 1.1837972672653826e-47
+   }
+  },
+  {
+   "id": "t_even_norm",
+   "kind": "trinomial",
+   "counts": [300, 400, 330],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "trinomial L/D/W",
+   "expected": {
+    "exact": 0.4453920717479669,
+    "log_ratio": 0.4453315129468645,
+    "normal": 0.44575727323787406
+   },
+   "mle_h0": [0.3058252427184466, 0.3883495145631068, 0.3058252427184466],
+   "mle_h1": [0.30016665244478663, 0.38841339971496713, 0.31141994784024624],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 0.4453920717479669,
+    "max_rel_diff": 1.014876546851904e-46
+   }
+  },
+  {
+   "id": "t_even_logi",
+   "kind": "trinomial",
+   "counts": [300, 400, 330],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "note": "trinomial L/D/W",
+   "expected": {
+    "exact": 0.5315692243155229,
+    "log_ratio": 0.5317222713197927,
+    "normal": 0.532185994047772
+   },
+   "mle_h0": [0.3058252427184466, 0.3883495145631068, 0.3058252427184466],
+   "mle_h1": [0.2985627812082896, 0.38848427416531806, 0.3129529446263924],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 0.5315692243155229,
+    "max_rel_diff": 5.028065184800326e-49,
+    "closed_form_trinomial": 0.5315692243155229
+   }
+  },
+  {
+   "id": "t_large_norm",
+   "kind": "trinomial",
+   "counts": [10021, 17753, 10234],
+   "model": "normalized",
+   "elo0": -1.75,
+   "elo1": 0.25,
+   "note": "trinomial view of a published Stockfish test",
+   "expected": {
+    "exact": 2.1518898472710006,
+    "log_ratio": 2.15172639496947,
+    "normal": 2.1519523749926863
+   },
+   "mle_h0": [0.2683030363659193, 0.46707092151292245, 0.2646260421211583],
+   "mle_h1": [0.2661938353645879, 0.46708704579805965, 0.2667191188373525],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 2.1518898472710006,
+    "max_rel_diff": 1.255170709065861e-46
+   }
+  },
+  {
+   "id": "t_large_logi",
+   "kind": "trinomial",
+   "counts": [10021, 17753, 10234],
+   "model": "logistic",
+   "elo0": -1.75,
+   "elo1": 0.25,
+   "note": "trinomial view of a published Stockfish test",
+   "expected": {
+    "exact": 3.186954747890672,
+    "log_ratio": 3.186799897882041,
+    "normal": 3.187209805215843
+   },
+   "mle_h0": [0.26899897770913406, 0.4670389068769731, 0.26396211541389286],
+   "mle_h1": [0.2660957425195635, 0.46708895724349914, 0.2668153002369373],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 3.186954747890672,
+    "max_rel_diff": 2.2972516628076377e-47,
+    "closed_form_trinomial": 3.186954747890672
+   }
+  },
+  {
+   "id": "t_gain_norm",
+   "kind": "trinomial",
+   "counts": [200, 300, 260],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "trinomial",
+   "expected": {
+    "exact": 1.9053645899304845,
+    "log_ratio": 1.9014863689933403,
+    "normal": 1.916471693962506
+   },
+   "mle_h0": [0.3026315789473684, 0.39473684210526316, 0.3026315789473684],
+   "mle_h1": [0.2912369454769027, 0.39515077902798784, 0.31361227549510945],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 1.9053645899304845,
+    "max_rel_diff": 1.3595526917585184e-46
+   }
+  },
+  {
+   "id": "t_gain_logi",
+   "kind": "trinomial",
+   "counts": [200, 300, 260],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "note": "trinomial",
+   "expected": {
+    "exact": 2.3355819093098638,
+    "log_ratio": 2.339786735492556,
+    "normal": 2.356867880295455
+   },
+   "mle_h0": [0.3026315789473684, 0.39473684210526316, 0.3026315789473684],
+   "mle_h1": [0.28777110771419295, 0.3956834162396168, 0.31654547604619027],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 2.3355819093098638,
+    "max_rel_diff": 8.605645787791009e-49,
+    "closed_form_trinomial": 2.3355819093098638
+   }
+  },
+  {
+   "id": "t_no_loss_norm",
+   "kind": "trinomial",
+   "counts": [0, 10, 5],
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 20.0,
+   "note": "trinomial with an empty cell",
+   "expected": {
+    "exact": 0.47785770329383354,
+    "log_ratio": 0.40095615258860334,
+    "normal": 0.5854462912912423
+   },
+   "mle_h0": [0.16668888740750618, 0.6666222251849877, 0.16668888740750618],
+   "mle_h1": [0.1451785110583432, 0.67698029636547, 0.17784119257618683],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints with an outer scan over the standard deviation",
+    "exact": 0.47785770329383354,
+    "max_rel_diff": 6.096613100341932e-48
+   }
+  },
+  {
+   "id": "t_no_loss_logi",
+   "kind": "trinomial",
+   "counts": [0, 10, 5],
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 20.0,
+   "note": "trinomial with an empty cell",
+   "expected": {
+    "exact": 0.8382915728957377,
+    "log_ratio": 0.8323643815777679,
+    "normal": 1.18136763981729
+   },
+   "mle_h0": [0.16668888740750618, 0.6666222251849877, 0.16668888740750618],
+   "mle_h1": [0.11878393268639689, 0.704931006842669, 0.17628506047093415],
+   "check": {
+    "method": "direct primal maximisation in the null space of the constraints",
+    "exact": 0.8382915728957377,
+    "max_rel_diff": 3.8260168130182835e-50,
+    "closed_form_trinomial": 0.8382915728957377
+   }
+  }
+ ],
+ "sprt_trajectories": [
+  {
+   "id": "accept_h1",
+   "kind": "pentanomial",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 60.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "pair_results": "44013332222122344221002223221021243133333324413322242323322432123131424",
+   "encoding": "one digit per finished pair: 0=LL 1=LD 2=DD or WL 3=WD 4=WW",
+   "expected": {
+    "stop_after_pairs": 71,
+    "decision": "H1",
+    "checkpoints": [
+     {
+      "pairs": 1,
+      "counts": [0, 0, 0, 0, 1],
+      "llr": 0.21292635449585628
+     },
+     {
+      "pairs": 2,
+      "counts": [0, 0, 0, 0, 2],
+      "llr": 0.42582060034582914
+     },
+     {
+      "pairs": 5,
+      "counts": [1, 1, 0, 1, 2],
+      "llr": 0.14554161143959268
+     },
+     {
+      "pairs": 10,
+      "counts": [1, 1, 3, 3, 2],
+      "llr": 0.4670430472390168
+     },
+     {
+      "pairs": 20,
+      "counts": [1, 3, 8, 4, 4],
+      "llr": 0.9136535724048509
+     },
+     {
+      "pairs": 50,
+      "counts": [4, 7, 18, 14, 7],
+      "llr": 1.3012836410546753
+     },
+     {
+      "pairs": 71,
+      "counts": [4, 10, 26, 20, 11],
+      "llr": 3.120536210604031
+     }
+    ]
+   },
+   "check": {
+    "method": "checkpoints recomputed by direct primal maximisation",
+    "max_abs_diff": 1e-12
+   }
+  },
+  {
+   "id": "accept_h0",
+   "kind": "pentanomial",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 60.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "pair_results": "44003321222122344221002123221011242133333324413222232323322332112131314222221124203331302113123113220212040301",
+   "encoding": "one digit per finished pair: 0=LL 1=LD 2=DD or WL 3=WD 4=WW",
+   "expected": {
+    "stop_after_pairs": 110,
+    "decision": "H0",
+    "checkpoints": [
+     {
+      "pairs": 1,
+      "counts": [0, 0, 0, 0, 1],
+      "llr": 0.21292635449585628
+     },
+     {
+      "pairs": 2,
+      "counts": [0, 0, 0, 0, 2],
+      "llr": 0.42582060034582914
+     },
+     {
+      "pairs": 5,
+      "counts": [2, 0, 0, 1, 2],
+      "llr": -0.013559209982416415
+     },
+     {
+      "pairs": 10,
+      "counts": [2, 1, 3, 2, 2],
+      "llr": -0.11514493049486621
+     },
+     {
+      "pairs": 20,
+      "counts": [2, 3, 8, 3, 4],
+      "llr": 0.21093343484211172
+     },
+     {
+      "pairs": 50,
+      "counts": [5, 9, 18, 11, 7],
+      "llr": -0.21820193696099968
+     },
+     {
+      "pairs": 100,
+      "counts": [7, 22, 36, 26, 9],
+      "llr": -1.1078511409233285
+     },
+     {
+      "pairs": 110,
+      "counts": [11, 24, 38, 27, 10],
+      "llr": -3.015202513055083
+     }
+    ]
+   },
+   "check": {
+    "method": "checkpoints recomputed by direct primal maximisation",
+    "max_abs_diff": 1e-12
+   }
+  },
+  {
+   "id": "logistic_h1",
+   "kind": "pentanomial",
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 40.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "pair_results": "4401333222212234422200222422102124314334332441332224232342243",
+   "encoding": "one digit per finished pair: 0=LL 1=LD 2=DD or WL 3=WD 4=WW",
+   "expected": {
+    "stop_after_pairs": 61,
+    "decision": "H1",
+    "checkpoints": [
+     {
+      "pairs": 1,
+      "counts": [0, 0, 0, 0, 1],
+      "llr": 0.10871915736295552
+     },
+     {
+      "pairs": 2,
+      "counts": [0, 0, 0, 0, 2],
+      "llr": 0.21723618889769342
+     },
+     {
+      "pairs": 5,
+      "counts": [1, 1, 0, 1, 2],
+      "llr": 0.1185672572749303
+     },
+     {
+      "pairs": 10,
+      "counts": [1, 1, 3, 3, 2],
+      "llr": 0.404239158824091
+     },
+     {
+      "pairs": 20,
+      "counts": [1, 2, 9, 4, 4],
+      "llr": 1.0498484012777811
+     },
+     {
+      "pairs": 50,
+      "counts": [4, 6, 19, 11, 10],
+      "llr": 1.804086406571356
+     },
+     {
+      "pairs": 61,
+      "counts": [4, 6, 24, 14, 13],
+      "llr": 3.0832880933740268
+     }
+    ]
+   },
+   "check": {
+    "method": "checkpoints recomputed by direct primal maximisation",
+    "max_abs_diff": 1e-12
+   }
+  }
+ ],
+ "sprt_planning": [
+  {
+   "id": "plan_1",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "true_elo": 0.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "true value at H0",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": -1.0,
+    "w_per_game": 0.014391156831212785,
+    "pass_probability": 0.05,
+    "expected_games": 25590.787550564037,
+    "median_games": 20412.05103040839,
+    "p90_games": 49568.51395542784
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.05,
+    "expected_games": 25590.787550564037,
+    "max_rel_diff": 8.725948623396895e-29
+   }
+  },
+  {
+   "id": "plan_2",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "true_elo": 2.5,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "half way: worst case",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": 0.0,
+    "w_per_game": 0.014391156831212785,
+    "pass_probability": 0.5,
+    "expected_games": 41861.39576191557,
+    "median_games": 31709.826303697773,
+    "p90_games": 86326.98747088217
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.5,
+    "expected_games": 41861.39576191557,
+    "max_rel_diff": 6.168994353115365e-35
+   }
+  },
+  {
+   "id": "plan_3",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "true_elo": 5.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "true value at H1",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": 1.0,
+    "w_per_game": 0.014391156831212785,
+    "pass_probability": 0.95,
+    "expected_games": 25590.787550564037,
+    "median_games": 20412.05103040839,
+    "p90_games": 49568.51395542784
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.95,
+    "expected_games": 25590.787550564037,
+    "max_rel_diff": 1.0833355937178202e-34
+   }
+  },
+  {
+   "id": "plan_4",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "true_elo": 20.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "far above H1",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": 3.0,
+    "w_per_game": 0.02878231366242557,
+    "pass_probability": 0.9998542274052478,
+    "expected_games": 2368.8265444035223,
+    "median_games": 2131.624276424782,
+    "p90_games": 3846.4290347815195
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.9998542274052478,
+    "expected_games": 2368.8265444035223,
+    "max_rel_diff": 2.2894959262456633e-33
+   }
+  },
+  {
+   "id": "plan_5",
+   "model": "normalized",
+   "elo0": -10.0,
+   "elo1": 0.0,
+   "true_elo": -4.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "non-regression bounds",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": 0.2,
+    "w_per_game": 0.02878231366242557,
+    "pass_probability": 0.643109913742598,
+    "expected_games": 10173.042774906582,
+    "median_games": 7725.199842908105,
+    "p90_games": 20916.387597584893
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.643109913742598,
+    "expected_games": 10173.042774906582,
+    "max_rel_diff": 4.81482486096809e-35
+   }
+  },
+  {
+   "id": "plan_6",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 20.0,
+   "true_elo": 7.0,
+   "alpha": 0.05,
+   "beta": 0.1,
+   "note": "unequal error rates",
+   "expected": {
+    "lower_bound": -2.2512917986064953,
+    "upper_bound": 2.8903717578961645,
+    "h": -0.3,
+    "w_per_game": 0.05756462732485114,
+    "pass_probability": 0.262438931505844,
+    "expected_games": 1814.5332656476726,
+    "median_games": 1352.9795677736497,
+    "p90_games": 3798.497761386607
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.262438931505844,
+    "expected_games": 1814.5332656476726,
+    "max_rel_diff": 4.31528678164265e-33
+   }
+  },
+  {
+   "id": "plan_7",
+   "model": "normalized",
+   "elo0": -1.75,
+   "elo1": 0.25,
+   "true_elo": 0.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "published style simplification bounds",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": 0.75,
+    "w_per_game": 0.005756462732485115,
+    "pass_probability": 0.9009949893028829,
+    "expected_games": 190032.91814982917,
+    "median_games": 148568.53218783246,
+    "p90_games": 377256.48453346
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.9009949893028829,
+    "expected_games": 190032.91814982917,
+    "max_rel_diff": 3.611118645726067e-35
+   }
+  },
+  {
+   "id": "plan_8",
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "true_elo": 3.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "sigma_per_game 0.4 = draw ratio 36 percent",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": 0.2000530166679614,
+    "w_per_game": 0.017987704272628496,
+    "pass_probability": 0.6431457419412415,
+    "expected_games": 26046.201804101733,
+    "median_games": 19778.976803389018,
+    "p90_games": 53552.4727957206
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.6431457419412415,
+    "expected_games": 26046.201804101733,
+    "max_rel_diff": 1.0600444506418359e-34
+   },
+   "sigma_per_game": 0.4
+  },
+  {
+   "id": "plan_9",
+   "model": "logistic",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "true_elo": 10.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "note": "",
+   "expected": {
+    "lower_bound": -2.9444389791664403,
+    "upper_bound": 2.9444389791664403,
+    "h": 1.0,
+    "w_per_game": 0.04795728055332885,
+    "pass_probability": 0.95,
+    "expected_games": 2304.442982550938,
+    "median_games": 1838.0992637899296,
+    "p90_games": 4463.630277667881
+   },
+   "check": {
+    "method": "scale function / Green function quadrature for probability and mean; method-of-images series for the quantiles",
+    "pass_probability": 0.95,
+    "expected_games": 2304.442982550938,
+    "max_rel_diff": 1.0697554018397897e-34
+   },
+   "sigma_per_game": 0.3
+  }
+ ],
+ "sprt_remaining": [
+  {
+   "id": "remaining_1",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "assumed_true_elo": 12.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "current_llr": 1.5,
+   "expected": {
+    "pass_probability": 0.9982774207334095,
+    "expected_remaining_games": 2473.369589885047
+   },
+   "check": {
+    "method": "quadrature with shifted boundaries",
+    "max_rel_diff": 1.0764285151757905e-33
+   }
+  },
+  {
+   "id": "remaining_2",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "assumed_true_elo": 0.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "current_llr": -1.0,
+   "expected": {
+    "pass_probability": 0.01663808161738168,
+    "expected_remaining_games": 17831.108142700163
+   },
+   "check": {
+    "method": "quadrature with shifted boundaries",
+    "max_rel_diff": 2.212035558608739e-35
+   }
+  }
+ ],
+ "sprt_post_estimate": [
+  {
+   "id": "post_1",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "games": 20000,
+   "final_llr": 2.9444389791664403,
+   "stopped_at": "upper",
+   "expected": {
+    "nelo_lo": 0.02701397671663266,
+    "nelo_median": 5.231834729225119,
+    "nelo_hi": 10.229184601894868
+   },
+   "check": {
+    "method": "boundary flux + mass from the method of images",
+    "max_abs_probability_error": 3.243266026348105e-31
+   }
+  },
+  {
+   "id": "post_2",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "games": 60000,
+   "final_llr": 2.9444389791664403,
+   "stopped_at": "upper",
+   "expected": {
+    "nelo_lo": -0.5862754670690429,
+    "nelo_median": 2.9558763628057294,
+    "nelo_hi": 6.156973272187517
+   },
+   "check": {
+    "method": "boundary flux + mass from the method of images",
+    "max_abs_probability_error": 9.266320389773854e-28
+   }
+  },
+  {
+   "id": "post_3",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "games": 1500,
+   "final_llr": 2.9444389791664403,
+   "stopped_at": "upper",
+   "expected": {
+    "nelo_lo": 9.045435156821386,
+    "nelo_median": 27.01559897650127,
+    "nelo_hi": 44.84152657691816
+   },
+   "check": {
+    "method": "boundary flux + mass from the method of images",
+    "max_abs_probability_error": 3.1296361596292583e-34
+   }
+  },
+  {
+   "id": "post_4",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "games": 25000,
+   "final_llr": -2.9444389791664403,
+   "stopped_at": "lower",
+   "expected": {
+    "nelo_lo": -4.030028033903619,
+    "nelo_median": 0.4728282763260687,
+    "nelo_hi": 5.2227117384341275
+   },
+   "check": {
+    "method": "boundary flux + mass from the method of images",
+    "max_abs_probability_error": 1.023150282955719e-34
+   }
+  },
+  {
+   "id": "post_5",
+   "model": "normalized",
+   "elo0": 0.0,
+   "elo1": 10.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "games": 4000,
+   "final_llr": 1.0,
+   "stopped_at": "inside (capped)",
+   "expected": {
+    "nelo_lo": -2.8464812016281074,
+    "nelo_median": 7.969567019128031,
+    "nelo_hi": 18.75510637660356
+   },
+   "check": {
+    "method": "boundary flux + mass from the method of images",
+    "max_abs_probability_error": 5.1387903517383275e-30
+   }
+  },
+  {
+   "id": "post_6",
+   "model": "normalized",
+   "elo0": -10.0,
+   "elo1": 0.0,
+   "alpha": 0.05,
+   "beta": 0.05,
+   "games": 3000,
+   "final_llr": 2.9444389791664403,
+   "stopped_at": "upper",
+   "expected": {
+    "nelo_lo": -7.8288610462490205,
+    "nelo_median": 5.183888886989252,
+    "nelo_hi": 17.927074017701095
+   },
+   "check": {
+    "method": "boundary flux + mass from the method of images",
+    "max_abs_probability_error": 5.537048590113303e-34
+   }
+  }
+ ],
+ "pair_structure": [
+  {
+   "id": "openbench",
+   "penta": [130, 455, 782, 570, 156],
+   "wdl": [1197, 1959, 1030],
+   "expected": {
+    "draw_ratio": 0.4679885332059245,
+    "var_game_trinomial": 0.13260496618195158,
+    "var_game_pentanomial": 0.12874313828841344,
+    "ratio": 0.970877200117534,
+    "pair_correlation": -0.029122799882466015,
+    "rms_bias_score": 0.06214360702065941,
+    "rms_bias_elo": 43.1818009834185,
+    "nelo_from_wdl": 19.03187844414116,
+    "nelo_from_pairs": 19.315213103676527
+   },
+   "check": {
+    "method": "correlation recomputed from the sum of products over pairs",
+    "max_rel_diff": 1.792493714706935e-49
+   }
+  },
+  {
+   "id": "sf_stc",
+   "penta": [758, 38802, 84253, 39511, 772],
+   "wdl": [84751, 159427, 84014],
+   "expected": {
+    "draw_ratio": 0.4857735715678627,
+    "var_game_trinomial": 0.1285553463869867,
+    "var_game_pentanomial": 0.06431425044753034,
+    "ratio": 0.5002845253430914,
+    "pair_correlation": -0.4997154746569086,
+    "rms_bias_score": 0.2534582725804316,
+    "rms_bias_elo": 176.12084667905876,
+    "nelo_from_wdl": 1.0880246345052718,
+    "nelo_from_pairs": 1.5382615821559784
+   },
+   "check": {
+    "method": "correlation recomputed from the sum of products over pairs",
+    "max_rel_diff": 2.674286514668417e-51
+   }
+  },
+  {
+   "id": "sf_simpl",
+   "penta": [3, 4570, 15849, 4747, 1],
+   "wdl": [13003, 24507, 12830],
+   "expected": {
+    "draw_ratio": 0.4868295589988081,
+    "var_game_trinomial": 0.1282896576422954,
+    "var_game_pentanomial": 0.046343915999727876,
+    "ratio": 0.3612443656911662,
+    "pair_correlation": -0.6387556343088339,
+    "rms_bias_score": 0.28626166638683487,
+    "rms_bias_elo": 198.91497934757112,
+    "nelo_from_wdl": 1.6667918623293934,
+    "nelo_from_pairs": 2.773197693935815
+   },
+   "check": {
+    "method": "correlation recomputed from the sum of products over pairs",
+    "max_rel_diff": 2.0921652714533497e-51
+   }
+  }
+ ],
+ "heterogeneity": {
+  "variants": [
+   {
+    "name": "Classical",
+    "counts": [12, 60, 190, 70, 14],
+    "elo": 7.030002873896162,
+    "elo_err": 15.050383581709692
+   },
+   {
+    "name": "Space",
+    "counts": [30, 62, 110, 80, 44],
+    "elo": 24.553119382749955,
+    "elo_err": 21.833163342199622
+   },
+   {
+    "name": "Knightline",
+    "counts": [40, 55, 95, 70, 60],
+    "elo": 29.931575403173376,
+    "elo_err": 24.37943079795977
+   },
+   {
+    "name": "PawnHorde",
+    "counts": [2, 22, 290, 30, 4],
+    "elo": 5.9908623878611165,
+    "elo_err": 8.510409737731875
+   },
+   {
+    "name": "Core",
+    "counts": [25, 70, 120, 60, 20],
+    "elo": -11.781991735310253,
+    "elo_err": 20.323351744849706
+   }
+  ],
+  "expected": {
+   "cochran_q": 9.245637764090144,
+   "df": 4,
+   "p_value": 0.05524454019574399,
+   "inverse_variance_mean_score": 0.5110642145571063,
+   "between_variant_sd_score": 0.013560523956059516,
+   "between_variant_sd_elo": 9.422817161333604,
+   "stratified_mean_score": 0.5163608562691131,
+   "stratified_stderr": 0.006048400652956569,
+   "pooled_mean_score": 0.5163608562691131,
+   "pooled_stderr": 0.006070158359256261
+  },
+  "check": {
+   "method": "pairwise form of Q; numerical integral of the chi-square density",
+   "max_rel_diff": 2.3126709293960493e-51
+  }
+ },
+ "spsa": {
+  "id": "spsa_5_steps",
+  "iterations": 100,
+  "pairs_per_iteration": 1,
+  "A": 10.0,
+  "alpha": 0.602,
+  "gamma": 0.101,
+  "params": [
+   {
+    "name": "float_param",
+    "start": 50,
+    "min": 0,
+    "max": 100,
+    "c_end": 4.0,
+    "r_end": 0.002,
+    "integer": false
+   },
+   {
+    "name": "int_param",
+    "start": 3,
+    "min": 1,
+    "max": 10,
+    "c_end": 0.5,
+    "r_end": 0.002,
+    "integer": true
+   },
+   {
+    "name": "near_limit",
+    "start": 99,
+    "min": 0,
+    "max": 100,
+    "c_end": 5.0,
+    "r_end": 0.01,
+    "integer": false
+   }
+  ],
+  "derived": {
+   "c0": [6.368834908204681, 0.7961043635255851, 7.961043635255851],
+   "a_end": [0.032, 0.0005, 0.25],
+   "a0": [0.542086229067922, 0.008470097329186282, 4.235048664593141]
+  },
+  "steps": [
+   {
+    "k": 0,
+    "delta": [1, -1, 1],
+    "u": 0.25,
+    "wins_minus_losses": 2,
+    "expected": {
+     "c_k": [6.368834908204681, 0.7961043635255851, 7.961043635255851],
+     "a_k": [0.1279823199235512, 0.0019997237488054874, 0.9998618744027437],
+     "R_k": [0.003155222539398697, 0.003155222539398697, 0.015776112696993486],
+     "plus_values": [56.36883490820468, 2.0, 100.0],
+     "minus_values": [43.63116509179532, 4.0, 91.03895636474415],
+     "theta_after": [50.040190182904155, 2.9949762271369806, 99.25118864315095]
+    }
+   },
+   {
+    "k": 1,
+    "delta": [-1, -1, 1],
+    "u": 0.8,
+    "wins_minus_losses": -1,
+    "expected": {
+     "c_k": [5.938215602757209, 0.7422769503446511, 7.422769503446511],
+     "a_k": [0.12145104743622115, 0.0018976726161909555, 0.9488363080954777],
+     "R_k": [0.003444207761890435, 0.003444207761890435, 0.017221038809452176],
+     "plus_values": [44.101974580146944, 3.0, 100.0],
+     "minus_values": [55.97840578566136, 4.0, 91.82841913970445],
+     "theta_after": [50.06064263117495, 2.99753278317083, 99.12336084145849]
+    }
+   },
+   {
+    "k": 2,
+    "delta": [1, 1, -1],
+    "u": 0.5,
+    "wins_minus_losses": 1,
+    "expected": {
+     "c_k": [5.699946043534993, 0.7124932554418741, 7.124932554418741],
+     "a_k": [0.11573760115933557, 0.0018084000181146183, 0.9042000090573091],
+     "R_k": [0.0035623204784695386, 0.0035623204784695386, 0.017811602392347695],
+     "plus_values": [55.76058867470994, 4.0, 91.99842828703974],
+     "minus_values": [44.36069658763996, 2.0, 100.0],
+     "theta_after": [50.080947665692, 3.0000709124854623, 98.99645437572688]
+    }
+   },
+   {
+    "k": 3,
+    "delta": [1, -1, -1],
+    "u": 0.05,
+    "wins_minus_losses": 0,
+    "expected": {
+     "c_k": [5.536711981559171, 0.6920889976948964, 6.920889976948964],
+     "a_k": [0.11068768319187393, 0.0017294950498730301, 0.8647475249365151],
+     "R_k": [0.003610733479831373, 0.003610733479831373, 0.018053667399156866],
+     "plus_values": [55.61765964725117, 2.0, 92.07556439877793],
+     "minus_values": [44.544235684132836, 3.0, 100.0],
+     "theta_after": [50.080947665692, 3.0000709124854623, 98.99645437572688]
+    }
+   },
+   {
+    "k": 4,
+    "delta": [-1, 1, 1],
+    "u": 0.95,
+    "wins_minus_losses": -2,
+    "expected": {
+     "c_k": [5.413323993627645, 0.6766654992034556, 6.766654992034557],
+     "a_k": [0.10618457590315662, 0.0016591339984868222, 0.8295669992434112],
+     "R_k": [0.0036235427969704146, 0.0036235427969704146, 0.018117713984852072],
+     "plus_values": [44.66762367206436, 4.0, 100.0],
+     "minus_values": [55.49427165931965, 3.0, 92.22979938369232],
+     "theta_after": [50.12017848802156, 2.995167059694268, 98.75126173616718]
+    }
+   }
+  ],
+  "last_iteration_k99": {
+   "c_k": [4.0, 0.5, 5.0],
+   "R_k": [0.002, 0.002, 0.01]
+  },
+  "check": {
+   "method": "same update written relative to the end values in log space",
+   "max_rel_diff": 1e-40
+  }
+ },
+ "texel": {
+  "id": "texel_8_positions",
+  "features": [
+   [1, 0, 2],
+   [-1, 1, 0],
+   [0, 2, -1],
+   [2, -1, 1],
+   [-2, 0, 1],
+   [1, 1, -3],
+   [0, -1, -1],
+   [-1, -2, 2]
+  ],
+  "results": [1.0, 0.0, 0.5, 1.0, 0.0, 0.5, 0.0, 0.5],
+  "weights": [100.0, 30.0, 15.0],
+  "K": 1.0,
+  "sigmoid": "1/(1+10^(-K*eval/400))",
+  "search_scores": [130, -60, 20, 210, -150, 10, -45, -20],
+  "blend_lambda": 0.7,
+  "ridge": 1e-06,
+  "expected": {
+   "evals": [130.0, -70.0, 45.0, 185.0, -185.0, 85.0, -45.0, -130.0],
+   "predictions": [0.6788169197947566, 0.40060320329074317, 0.5644004902404213, 0.7436345220073278, 0.25636547799267223, 0.6199413590445233, 0.43559950975957873, 0.3211830802052434],
+   "mse": 0.07941797382125981,
+   "cross_entropy": 0.5311879036373776,
+   "grad_mse": [-0.0004237745640798872, 0.0002531010758948304, -0.0006126753142184715],
+   "grad_cross_entropy": [-0.001042272277930759, 0.0005956106578674488, -0.0013382509986247396],
+   "blended_targets": [0.903645075938427, 0.12435039639845714, 0.5086251691676806, 0.9310290029982946, 0.0889844989584514, 0.5043161552497996, 0.13067985292787362, 0.4913748308323194],
+   "grad_cross_entropy_blended": [-0.0006654578339129072, 0.0005226054904202223, -0.0010920181812292592],
+   "best_K_mse": 2.425724524363015,
+   "best_K_cross_entropy": 2.466273978876476,
+   "ridge_cross_entropy_optimum": [262.20929423402345, 34.31409269181982, 118.2536112431849],
+   "objective_at_optimum": 0.399854739166225
+  },
+  "check": {
+   "method": "central differences for gradients; stationarity root for K; derivative-free coordinate descent for the optimum",
+   "max_rel_diff": 6.39582888152081e-14
+  }
+ },
+ "published_checks": [
+  {
+   "id": "published_1",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [758, 38802, 84253, 39511, 772],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.93,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9267878268115175
+  },
+  {
+   "id": "published_2",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [19, 6089, 15803, 6441, 22],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.95,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9471124507275106
+  },
+  {
+   "id": "published_3",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [357, 11244, 24767, 11602, 382],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9447176345383954
+  },
+  {
+   "id": "published_4",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [53, 9532, 25321, 9941, 60],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9378154396113403
+  },
+  {
+   "id": "published_5",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [214, 9006, 20039, 9338, 235],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.941087619799198
+  },
+  {
+   "id": "published_6",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [62, 12357, 32421, 12821, 68],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9387131329687466
+  },
+  {
+   "id": "published_7",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [184, 4904, 10669, 5187, 208],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.93,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9287242954807944
+  },
+  {
+   "id": "published_8",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [26, 3446, 8916, 3748, 31],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.95,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9453306288372287
+  },
+  {
+   "id": "published_9",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [167, 5180, 11229, 5513, 167],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.95,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9495965976036187
+  },
+  {
+   "id": "published_10",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [102, 16792, 42164, 17298, 129],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.936498257668083
+  },
+  {
+   "id": "published_11",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [855, 31090, 67336, 31666, 893],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.93,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.928867137592327
+  },
+  {
+   "id": "published_12",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [27, 6428, 17235, 6783, 31],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9354873748564203
+  },
+  {
+   "id": "published_13",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [3, 4570, 15849, 4747, 1],
+   "elo0": -1.75,
+   "elo1": 0.25,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.938327659015024
+  },
+  {
+   "id": "published_14",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [716, 28231, 62015, 28822, 728],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.94,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.94062135595861
+  },
+  {
+   "id": "published_15",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [45, 9981, 25797, 10383, 60],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.95,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9477393223210364
+  },
+  {
+   "id": "published_16",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [310, 12848, 27911, 13184, 355],
+   "elo0": 0.0,
+   "elo1": 2.0,
+   "printed_llr": 2.98,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9750970941812063
+  },
+  {
+   "id": "published_17",
+   "source": "Stockfish test result published in a commit message",
+   "counts": [33, 7175, 18666, 7550, 35],
+   "elo0": 0.5,
+   "elo1": 2.5,
+   "printed_llr": 2.95,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.9455888550743126
+  },
+  {
+   "id": "published_18",
+   "source": "OpenBench example in a public testing guide (alpha 0.05, beta 0.10)",
+   "counts": [130, 455, 782, 570, 156],
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "printed_llr": 2.9,
+   "decimals": 2,
+   "model": "normalized",
+   "exact_llr": 2.899906388336385
+  },
+  {
+   "id": "published_19",
+   "source": "match result published by the Apeiron project in a commit message",
+   "counts": [79, 530, 1779, 525, 89],
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "printed_llr": -0.219,
+   "decimals": 3,
+   "model": "normalized",
+   "exact_llr": -0.219348637186427
+  },
+  {
+   "id": "published_20",
+   "source": "match result published by the Apeiron project in a commit message",
+   "counts": [147, 484, 1086, 568, 200],
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "printed_llr": 3.389,
+   "decimals": 3,
+   "model": "normalized",
+   "exact_llr": 3.388702079694986
+  },
+  {
+   "id": "published_21",
+   "source": "match result published by the Apeiron project in a commit message",
+   "counts": [26, 149, 490, 254, 71],
+   "elo0": 0.0,
+   "elo1": 5.0,
+   "printed_llr": 4.227,
+   "decimals": 3,
+   "model": "normalized",
+   "exact_llr": 4.226932029399419
+  },
+  {
+   "id": "published_22",
+   "source": "match result published by the Apeiron project in a commit message",
+   "counts": [273, 234, 709, 259, 275],
+   "elo0": -10.0,
+   "elo1": 0.0,
+   "printed_llr": 2.402,
+   "decimals": 3,
+   "model": "normalized",
+   "exact_llr": 2.4023243505834664
+  }
+ ],
+ "monte_carlo": {
+  "description": "game pairs drawn i.i.d. from a pentanomial with shape LL .08, LD .22, middle .40, WD .22, WW .08, tilted so that its true nElo is exact; exact LLR evaluated after every pair; statistical check only, not a unit-test target",
+  "results": [
+   {
+    "model": "normalized",
+    "llr_method": "exact(screened)",
+    "elo0": 0.0,
+    "elo1": 5.0,
+    "alpha": 0.05,
+    "beta": 0.05,
+    "true_elo": 0.0,
+    "evaluate_every_pairs": 1,
+    "runs": 100000,
+    "pass_rate": 0.05017,
+    "pass_rate_stderr": 0.00069,
+    "predicted_pass_rate": 0.05,
+    "mean_games": 25672.0,
+    "mean_games_stderr": 59.0,
+    "predicted_mean_games": 25591.0,
+    "median_games": 20432.0,
+    "p90_games": 49774.0
+   },
+   {
+    "model": "normalized",
+    "llr_method": "exact(screened)",
+    "elo0": 0.0,
+    "elo1": 5.0,
+    "alpha": 0.05,
+    "beta": 0.05,
+    "true_elo": 5.0,
+    "evaluate_every_pairs": 1,
+    "runs": 100000,
+    "pass_rate": 0.95038,
+    "pass_rate_stderr": 0.00069,
+    "predicted_pass_rate": 0.95,
+    "mean_games": 25698.0,
+    "mean_games_stderr": 59.0,
+    "predicted_mean_games": 25591.0,
+    "median_games": 20458.0,
+    "p90_games": 49796.0
+   },
+   {
+    "model": "normalized",
+    "llr_method": "exact(screened)",
+    "elo0": 0.0,
+    "elo1": 5.0,
+    "alpha": 0.05,
+    "beta": 0.05,
+    "true_elo": 2.5,
+    "evaluate_every_pairs": 1,
+    "runs": 30000,
+    "pass_rate": 0.49867,
+    "pass_rate_stderr": 0.00289,
+    "predicted_pass_rate": 0.5,
+    "mean_games": 42215.0,
+    "mean_games_stderr": 198.0,
+    "predicted_mean_games": 41861.0,
+    "median_games": 31954.0,
+    "p90_games": 87178.0
+   },
+   {
+    "model": "normalized",
+    "llr_method": "exact(screened)",
+    "elo0": 0.0,
+    "elo1": 5.0,
+    "alpha": 0.05,
+    "beta": 0.05,
+    "true_elo": -5.0,
+    "evaluate_every_pairs": 1,
+    "runs": 40000,
+    "pass_rate": 0.00032,
+    "pass_rate_stderr": 9e-05,
+    "predicted_pass_rate": 0.00015,
+    "mean_games": 9525.0,
+    "mean_games_stderr": 23.0,
+    "predicted_mean_games": 9475.0,
+    "median_games": 8568.0,
+    "p90_games": 15468.0
+   },
+   {
+    "model": "normalized",
+    "llr_method": "exact(screened)",
+    "elo0": 0.0,
+    "elo1": 5.0,
+    "alpha": 0.05,
+    "beta": 0.05,
+    "true_elo": 10.0,
+    "evaluate_every_pairs": 1,
+    "runs": 40000,
+    "pass_rate": 0.99987,
+    "pass_rate_stderr": 6e-05,
+    "predicted_pass_rate": 0.99985,
+    "mean_games": 9521.0,
+    "mean_games_stderr": 23.0,
+    "predicted_mean_games": 9475.0,
+    "median_games": 8574.0,
+    "p90_games": 15414.0
+   }
+  ]
+ }
+}

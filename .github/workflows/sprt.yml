@@ -1,0 +1,518 @@
+# Is one version of the engine stronger than another? Plays a sequential test
+# (SPRT), or a match of fixed length, on many machines at once.
+#
+#   prepare    checks the inputs, builds both engines and the lab once, and lets
+#              the lab check the test
+#   wave1      plays the first part of the schedule, then judges all pairs so far
+#   wave2...   play the following parts, until the test is decided
+#   report     writes the result to the summary of the run and fails unless the
+#              verdict is "pass"
+#
+# Why the verdict can be trusted:
+#
+# * There is one schedule for the whole test, fixed by its seed before the first
+#   game. Every shard plays a fixed number of its pairs, no matter how they end,
+#   so the pairs played after any number of waves are the beginning of the
+#   schedule, without a gap.
+# * `lab merge` goes through them in the order of the schedule and stops at the
+#   first pair with which the LLR leaves its bounds. That is what a single machine
+#   would do that plays one pair after the other, so judging after every wave is no
+#   extra chance to pass by luck, and the number of shards does not matter.
+# * All machines run the same binaries, and all of them give the engines as much
+#   time as a machine of the reference speed would need for the same work.
+# * If a shard breaks, the test is void. "Re-run failed jobs" repairs it when a
+#   machine was lost: shards continue where they were. It does not help when the
+#   games themselves are the problem (a crash, an illegal move, many losses on
+#   time), because they are kept, and with them the test remains void.
+# * There are no second chances. When failed jobs are run again, pairs that were
+#   finished are not played again. "Re-run all jobs" would begin from scratch,
+#   because GitHub deletes the artifacts of the run then, so `prepare` refuses it.
+name: SPRT
+run-name: ${{ inputs.description || format('{0} against {1}', inputs.new || github.ref_name, inputs.base) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      description:
+        description: What is tested
+        type: string
+      new:
+        description: The engine to test (a branch, tag, commit or pull/<number>/head). Without one, the branch chosen above
+        type: string
+      base:
+        description: The engine to compare it with
+        type: string
+        required: true
+        default: main
+      kind:
+        description: A test that ends when it is decided, or a match of fixed length
+        type: choice
+        options: [sprt, match]
+        default: sprt
+      bounds:
+        description: Bounds of the test. 0,10 for improvements, -10,0 for simplifications
+        type: string
+        default: '0,10'
+      model:
+        description: Unit of the bounds, normalized or logistic Elo
+        type: choice
+        options: [normalized, logistic]
+        default: normalized
+      tc:
+        description: nodes=3000 is cheap. 4+0.04 is a real clock and costs ten times as much
+        type: string
+        default: nodes=3000
+      variants:
+        description: core, wide, all, or a list like Core,Palace
+        type: string
+        default: core
+      games:
+        description: Games per shard and wave, an even number
+        type: number
+        default: 200
+      shards:
+        description: Machines per wave, 2 to 32
+        type: number
+        default: 4
+      waves:
+        description: Waves before the test gives up, at most 8
+        type: number
+        default: 8
+      seed:
+        description: Seed of the schedule. Without one, the number of the run is used
+        type: string
+      options:
+        description: More options for the lab, for example --allow-equal
+        type: string
+
+permissions:
+  contents: read
+
+# One test at a time has all the machines, and the others wait in line.
+concurrency:
+  group: sprt
+  queue: max
+
+defaults:
+  run:
+    # Not the same as leaving it out: only an explicit bash notices failures
+    # inside of pipes.
+    shell: bash
+
+env:
+  # The time control is meant for a machine on which the base engine searches this
+  # many nodes per second. Slower machines get more time and faster ones less. When
+  # the engine itself becomes much faster or slower, the number has to follow, or
+  # games will be shorter or longer than the time control says.
+  REFERENCE_NPS: 300000
+
+# All jobs name the same version of Ubuntu, because a binary that was built on a
+# newer one does not start on an older one.
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      shards: ${{ steps.numbers.outputs.shards }}
+    steps:
+      - name: Check the numbers
+        id: numbers
+        env:
+          GAMES: ${{ inputs.games }}
+          SHARDS: ${{ inputs.shards }}
+          WAVES: ${{ inputs.waves }}
+        run: |
+          check() {
+            if ! [[ $2 =~ ^[1-9][0-9]{0,4}$ ]] || (($2 < $3 || $2 > $4)); then
+              echo "::error::'$1' has to be a whole number from $3 to $4."
+              exit 1
+            fi
+          }
+          check games "$GAMES" 2 10000
+          check shards "$SHARDS" 2 32
+          check waves "$WAVES" 1 8
+          if ((GAMES % 2)); then
+            echo "::error::'games' has to be even, because every opening is played twice."
+            exit 1
+          fi
+          echo "shards=$(jq -cn --argjson n "$SHARDS" '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
+
+      # If somebody runs only this job again, and with it those that depend on it,
+      # the artifacts are still there. Then the same test goes on, even if branches
+      # or the compiler have changed since it began.
+      - uses: actions/download-artifact@v8
+        if: ${{ github.run_attempt > 1 }}
+        with:
+          pattern: test
+          path: test
+          merge-multiple: true
+      - name: Continue, but do not start again
+        id: earlier
+        if: ${{ github.run_attempt > 1 }}
+        run: |
+          if ! [[ -f test/args ]]; then
+            echo "::error::A test cannot be started twice. If games were played before, GitHub has deleted them, and playing it once more would be a second chance. Use 'Run workflow' for a new test."
+            exit 1
+          fi
+          echo 'exists=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: ${{ !steps.earlier.outputs.exists }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the revisions
+        id: revisions
+        if: ${{ !steps.earlier.outputs.exists }}
+        env:
+          NEW: ${{ inputs.new || github.ref_name }}
+          BASE: ${{ inputs.base }}
+        run: |
+          find_commit() {
+            # The name of a branch means its present state on GitHub.
+            git rev-parse --quiet --verify "origin/$1^{commit}" ||
+              git rev-parse --quiet --verify "$1^{commit}" ||
+              { git fetch --quiet origin "$1" && git rev-parse 'FETCH_HEAD^{commit}'; }
+          }
+          mkdir test
+          find_engine() {
+            if ! [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._/~^-]*$ ]] || ! commit=$(find_commit "$2"); then
+              echo "::error::There is no revision with the name given for '$1'."
+              exit 1
+            fi
+            echo "$1=$commit" >> "$GITHUB_OUTPUT"
+            printf '%-5s %.10s  %s (%s)\n' "$1" "$commit" \
+              "$(git log -1 --format=%s "$commit")" "$2" | tee -a test/about.txt
+          }
+          find_engine new "$NEW"
+          find_engine base "$BASE"
+
+      - name: Build the lab and both engines
+        if: ${{ !steps.earlier.outputs.exists }}
+        env:
+          NEW: ${{ steps.revisions.outputs.new }}
+          BASE: ${{ steps.revisions.outputs.base }}
+          # The machines have different processors, and this runs on all of them.
+          # Newer instructions would make the engine only 3% faster.
+          RUSTFLAGS: -C target-cpu=x86-64
+          # As in the lab: without the path of the source in it, the same revision
+          # always gives the same binary.
+          CARGO_PROFILE_RELEASE_DEBUG: 'false'
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          rustc --version
+          cargo build --release --locked -p limitless-lab
+          cp target/release/lab test/
+          cp -R books test/
+          build() {
+            git worktree add --quiet --detach "$RUNNER_TEMP/$1" "$2"
+            cd "$RUNNER_TEMP/$1"
+            LIMITLESS_COMMIT=${2::10} cargo build --release --locked -p limitless --bin limitless
+            cp target/release/limitless "$GITHUB_WORKSPACE/test/$1-${2::10}"
+          }
+          (build new "$NEW")
+          (build base "$BASE")
+
+      # Everything that shards have to agree on goes into the file `args`. The lab
+      # looks at it without playing, so that mistakes show now and only once.
+      - name: Plan the test
+        if: ${{ !steps.earlier.outputs.exists }}
+        working-directory: test
+        env:
+          NAME: ${{ inputs.description || 'test' }}
+          KIND: ${{ inputs.kind }}
+          BOUNDS: ${{ inputs.bounds }}
+          MODEL: ${{ inputs.model }}
+          TC: ${{ inputs.tc }}
+          VARIANTS: ${{ inputs.variants }}
+          SEED: ${{ inputs.seed || github.run_number }}
+          OPTIONS: ${{ inputs.options }}
+          GAMES: ${{ inputs.games }}
+          SHARDS: ${{ inputs.shards }}
+          WAVES: ${{ inputs.waves }}
+        run: |
+          # The machines are virtual and share their processors with others, so
+          # forgive short interruptions.
+          args=("$KIND" --name "$NAME" --new new-* --base base-* --tc "$TC"
+            --margin 100 --variants "$VARIANTS" --seed "$SEED")
+          if [[ $KIND == sprt ]]; then
+            args+=(--bounds "$BOUNDS" --model "$MODEL")
+          fi
+          # Engines that count nodes instead of time do not need more of it on slow
+          # machines.
+          timed=true
+          if [[ $TC == @(nodes|depth)=* || " $OPTIONS" == *' --node-clock'* ]]; then timed=false; fi
+          if $timed; then args+=(--scale-to-nps "$REFERENCE_NPS"); fi
+          read -r -d '' -a more <<< "$OPTIONS" || true
+          args+=("${more[@]}")
+          printf '%s\0' "${args[@]}" > args
+
+          plan=$RUNNER_TEMP/plan
+          if ! ./lab "${args[@]}" --shard "1/$SHARDS" --max-games 0 --out "$plan" &> "$plan.txt"; then
+            { echo 'The lab does not accept this test:'; echo '```'; cat "$plan.txt"; echo '```'; } |
+              tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cat "$plan.txt"
+          jq -r '
+            if .test then
+              "test  \({normalized: "nElo", logistic: "Elo"}[.test.model]) [\(.test.elo0), \(.test.elo1)], error rates \(.test.alpha) and \(.test.beta)"
+            else
+              "test  none, a match of fixed length"
+            end,
+            "time  " + if .control[0] == .control[1] then .control[0]
+              else "\(.control[0]) for new, \(.control[1]) for base" end
+              + if .scale_to then " on a machine with \(.scale_to) nodes per second" else "" end,
+            "games \(.variants | length) variants from \(.book), seed \(.seed)"
+          ' "$plan/manifest.json" | tee -a about.txt
+          if ((${#more[@]})); then echo "more  ${more[*]}" | tee -a about.txt; fi
+
+          # Two things to look out for, of which the lab knows the numbers.
+          distinct=$(sed -n 's/.*(\([0-9]*\) distinct pairs).*/\1/p' "$plan.txt")
+          plies=$(jq -r .adjudication "$plan/manifest.json" | sed -n 's/.*cap \([0-9]*\) plies.*/\1/p')
+          if [[ -z $distinct || -z $plies ]]; then
+            echo '::error::The lab uses other words than before, and this workflow has to follow.'
+            exit 1
+          fi
+
+          # A shard that runs into the time limit of its job would spoil the test
+          # after hours. No game is longer than the lab allows, and other machines
+          # may be somewhat slower than this one. How long a fixed depth takes,
+          # nobody knows.
+          minutes=$(jq --argjson moves "$((plies / 2))" --argjson games "$GAMES" '
+            (.nps // 100000) as $nps
+            | (.engines[0].options["Nodes per ms"] // null) as $clock
+            | (if $clock then ($clock | tonumber) * 1000 / $nps else .scale end) as $scale
+            | def seconds:
+                if startswith("movetime=") then (ltrimstr("movetime=") | tonumber) * $moves * $scale
+                elif startswith("nodes=") then (ltrimstr("nodes=") | tonumber) * $moves / $nps
+                elif contains("+") then (split("+") | map(tonumber) | .[0] + .[1] * $moves) * $scale
+                else 0 end;
+            ([.control[] | seconds] | add) * $games / .concurrency / 60 | ceil
+          ' "$plan/manifest.json")
+          if ((minutes > 240)); then
+            echo "::error::A wave could take $minutes minutes, which is too long for one job. Use fewer games per shard and wave."
+            exit 1
+          fi
+
+          # The statistics rely on independent pairs. Once the book is used up,
+          # openings repeat; without a clock, so do the games.
+          pairs=$((WAVES * SHARDS * GAMES / 2))
+          if ((pairs > distinct)); then
+            problem="The book is good for $distinct different pairs, but this test may need $pairs."
+            if ! $timed; then
+              echo "::error::$problem Without a clock, the same games would be counted again."
+              exit 1
+            fi
+            echo "::warning::$problem The later ones tell less than the test assumes."
+          fi
+
+          {
+            echo '```'
+            cat about.txt
+            echo '```'
+            echo "Up to $((2 * pairs)) games in $WAVES waves."
+            if ((minutes > 0)); then echo "A wave takes about $minutes minutes at most."; fi
+            # Perhaps it is enough to test some variants.
+            grep 'the change affects only' "$plan.txt" || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !steps.earlier.outputs.exists }}
+        with:
+          name: test
+          path: test/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      # It happens that an artifact cannot be found right after its upload
+      # (github.com/actions/download-artifact/issues/505).
+      - run: sleep 30
+
+  wave1:
+    needs: prepare
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '1'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  # A wave is skipped if the one before it was skipped, broke, or decided the test.
+  wave2:
+    needs: [prepare, wave1]
+    if: ${{ inputs.waves >= 2 && needs.wave1.outputs.decided == 'false' }}
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '2'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  wave3:
+    needs: [prepare, wave2]
+    if: ${{ inputs.waves >= 3 && needs.wave2.outputs.decided == 'false' }}
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '3'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  wave4:
+    needs: [prepare, wave3]
+    if: ${{ inputs.waves >= 4 && needs.wave3.outputs.decided == 'false' }}
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '4'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  wave5:
+    needs: [prepare, wave4]
+    if: ${{ inputs.waves >= 5 && needs.wave4.outputs.decided == 'false' }}
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '5'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  wave6:
+    needs: [prepare, wave5]
+    if: ${{ inputs.waves >= 6 && needs.wave5.outputs.decided == 'false' }}
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '6'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  wave7:
+    needs: [prepare, wave6]
+    if: ${{ inputs.waves >= 7 && needs.wave6.outputs.decided == 'false' }}
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '7'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  wave8:
+    needs: [prepare, wave7]
+    if: ${{ inputs.waves >= 8 && needs.wave7.outputs.decided == 'false' }}
+    uses: ./.github/workflows/sprt-wave.yml
+    with:
+      wave: '8'
+      shards: ${{ needs.prepare.outputs.shards }}
+      games: ${{ inputs.games }}
+
+  report:
+    needs: [prepare, wave1, wave2, wave3, wave4, wave5, wave6, wave7, wave8]
+    # Also when a wave broke or somebody stopped the test.
+    if: ${{ always() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - run: sleep 30 # for the artifacts, as above
+      - uses: actions/download-artifact@v8
+        with:
+          name: test
+          path: test
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pairs-*
+          path: pairs
+          merge-multiple: true
+
+      # The exit code is that of `lab merge`: 0 pass or complete, 1 fail,
+      # 2 inconclusive, 3 void, 4 nothing to judge.
+      - name: Verdict
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          GAMES: ${{ inputs.games }}
+          SHARDS: ${{ inputs.shards }}
+          WAVES: ${{ inputs.waves }}
+        run: |
+          chmod +x test/lab
+          code=0
+          test/lab merge pairs/*/ --out merged --ledger merged/ledger.jsonl &> merge.txt || code=$?
+          cat merge.txt
+
+          # Numbers can look like a result although they are none.
+          broken=$(jq -r '
+            to_entries | map(select(.value.result | IN("success", "skipped") | not) | .key) | join(", ")
+          ' <<< "$JOBS")
+          waves=$(jq '
+            to_entries | map(select((.key | startswith("wave")) and .value.result == "success")) | length
+          ' <<< "$JOBS")
+          expected=$((waves * SHARDS * GAMES / 2))
+          found=0
+          verdict=void
+          if [[ -f merged/result.json ]]; then
+            found=$(wc -l < merged/pairs.jsonl)
+            verdict=$(jq -r .verdict merged/result.json)
+          fi
+          problem=
+          if [[ -f merged/result.json && $verdict == void ]]; then
+            problem='The games themselves are the problem. They are kept, so it takes a new test, not another attempt.'
+          elif [[ -n $broken ]]; then
+            problem="Not finished: $broken. If a machine was to blame, use 'Re-run failed jobs' (not all jobs, which would delete the games)."
+          elif ((found != expected)); then
+            problem="$found pairs have arrived here instead of $expected. Use 'Re-run failed jobs'."
+          elif [[ $verdict != @(pass|fail) ]] && ((waves < WAVES)); then
+            problem="Only $waves of $WAVES waves were played, although nothing was decided. Run the job 'wave$waves / judge' again."
+          fi
+          if [[ -n $problem && $verdict != void ]]; then
+            # The files are kept and may be read without this summary.
+            verdict=void
+            code=3
+            jq '.verdict = "void"' merged/result.json > result.json
+            mv result.json merged/
+            sed -i -E '/^(PASS|FAIL|INCONCLUSIVE|Match complete)/,$d' merged/report.txt
+            echo "VOID: $problem" >> merged/report.txt
+            rm merged/ledger.jsonl
+          fi
+          {
+            echo "## ${verdict^^}"
+            if [[ -n $problem ]]; then echo "$problem"; fi
+            echo '```'
+            cat test/about.txt
+            echo
+            if [[ -f merged/report.txt ]]; then
+              cat merged/report.txt
+            else
+              echo 'There are no games that could be judged:'
+              tail -n 1 merge.txt
+            fi
+            echo '```'
+            if ((GITHUB_RUN_ATTEMPT > 1)); then
+              echo "This was attempt $GITHUB_RUN_ATTEMPT. Mention it with the result."
+            fi
+            echo
+            echo '<details><summary>Machines</summary>'
+            echo
+            echo '| Processor | Parts | knps | Time scaled by |'
+            echo '|---|--:|--:|--:|'
+            jq -rs '
+              def span(f): map(f) | "\(min) to \(max)";
+              group_by(.cpu)[]
+              | "| \(.[0].cpu) | \(length) | \(span(.nps / 1000 | round)) | \(span(.scale * 100 | round / 100)) |"
+            ' pairs/*/manifest.json || true
+            echo
+            echo '</details>'
+            if [[ -f merged/ledger.jsonl ]]; then
+              echo
+              echo '<details><summary>Line for the ledger</summary>'
+              echo
+              echo '```'
+              cat merged/ledger.jsonl
+              echo '```'
+              echo '</details>'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: merged
+          path: merged/
+          if-no-files-found: ignore
+          retention-days: 90
+          overwrite: true

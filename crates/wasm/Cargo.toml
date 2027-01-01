@@ -1,0 +1,17 @@
+[package]
+name = "limitless-wasm"
+description = "The Limitless engine as a WebAssembly module"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+limitless = { path = "../limitless" }
+
+[lints]
+workspace = true

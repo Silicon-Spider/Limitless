@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/limitless", "crates/lab", "crates/wasm"]
+default-members = ["crates/limitless", "crates/lab"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+repository = "https://github.com/Silicon-Spider/Limitless"
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+
+# Engines live and die by codegen quality, so the release profile spends
+# compile time freely.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 1
+
+# Tests exercise millions of nodes; unoptimised they would take minutes.
+[profile.dev]
+opt-level = 2
+debug = 1
+
+[profile.test]
+opt-level = 3
+debug-assertions = true
+overflow-checks = true

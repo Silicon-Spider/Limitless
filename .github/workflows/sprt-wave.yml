@@ -1,0 +1,145 @@
+# One wave of a test: plays the next part of the schedule on many machines, then
+# judges all pairs played so far. Used by sprt.yml, which explains the whole.
+name: SPRT wave
+
+on:
+  workflow_call:
+    inputs:
+      wave:
+        description: Number of this wave, counted from 1
+        type: string
+        required: true
+      shards:
+        description: Numbers of the shards, as a JSON list
+        type: string
+        required: true
+      games:
+        description: Games per shard
+        type: string
+        required: true
+    outputs:
+      decided:
+        description: Whether the test is over, true or false
+        value: ${{ jobs.judge.outputs.decided }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      # A broken shard spoils the test, so the others need not go on.
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: test
+          path: test
+      # When failed jobs are run again, this finds what the shard has played
+      # before. Otherwise there is nothing to find, which is no error.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pairs-w${{ inputs.wave }}-s${{ matrix.shard }}
+          path: pairs
+          merge-multiple: true
+
+      # The pairs of this wave follow those of the waves before it. A shard plays
+      # a fixed number of them and leaves the verdict to others.
+      - name: Play
+        working-directory: test
+        env:
+          WAVE: ${{ inputs.wave }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          GAMES: ${{ inputs.games }}
+        run: |
+          # Uploaded files are no longer executable.
+          chmod +x lab new-* base-*
+          mapfile -d '' -t args < args
+          shards=$(jq length <<< "$SHARDS")
+          # The lab plays one game per physical core at a time, two on a machine with
+          # four virtual processors. There is no --pin, so that engines can evade
+          # whatever else the machine has to do. With exec, a request to stop reaches
+          # the lab and not only the shell.
+          exec ./lab "${args[@]}" \
+            --from "$(((WAVE - 1) * shards * GAMES / 2))" --shard "$SHARD/$shards" --max-games "$GAMES" \
+            --out "../pairs/w$WAVE-s$SHARD" --resume
+
+      # After a failure, too: the reason has to show in the report.
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: pairs-w${{ inputs.wave }}-s${{ matrix.shard }}
+          path: pairs/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+  judge:
+    needs: play
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      decided: ${{ steps.judge.outputs.decided }}
+    steps:
+      # It happens that an artifact cannot be found right after its upload
+      # (github.com/actions/download-artifact/issues/505).
+      - run: sleep 30
+      - uses: actions/download-artifact@v8
+        with:
+          name: test
+          path: test
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pairs-*
+          path: pairs
+          merge-multiple: true
+      - name: Judge all pairs so far
+        id: judge
+        env:
+          WAVE: ${{ inputs.wave }}
+          SHARDS: ${{ inputs.shards }}
+          GAMES: ${{ inputs.games }}
+        run: |
+          chmod +x test/lab
+          # If this job is run again after others have followed, there are pairs of
+          # later waves, too. They do not matter here.
+          runs=()
+          for ((w = 1; w <= WAVE; w++)); do
+            runs+=(pairs/w"$w"-*/)
+          done
+          code=0
+          test/lab merge "${runs[@]}" --out merged || code=$?
+          # Pass, fail and inconclusive are proper results of a wave. Others end
+          # the test.
+          if ((code > 2)); then
+            exit "$code"
+          fi
+          # The verdict is only worth something if the pairs are the beginning of
+          # the schedule, without a gap. A download does not fail when it has not
+          # found everything.
+          expected=$((WAVE * $(jq length <<< "$SHARDS") * GAMES / 2))
+          found=$(wc -l < merged/pairs.jsonl)
+          if ((found != expected)); then
+            echo "::error::$found pairs have arrived here instead of $expected. Use 'Re-run failed jobs'."
+            exit 1
+          fi
+          case $(jq -r .verdict merged/result.json) in
+            pass | fail) decided=true ;;
+            inconclusive | complete) decided=false ;;
+            *) exit 1 ;;
+          esac
+          echo "decided=$decided" >> "$GITHUB_OUTPUT"
+          jq -r --arg wave "$WAVE" --arg games "$((2 * found))" '
+            def show(digits): . * digits | round / digits + 0;
+            "After wave \($wave), \($games) games: Elo \(.elo | show(10)) ± \(.elo_error | show(10))"
+            + if .llr then ", LLR \(.llr | show(100)), \(.verdict)" else "" end
+          ' merged/result.json >> "$GITHUB_STEP_SUMMARY"

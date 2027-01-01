@@ -1,0 +1,247 @@
+# Checks every pull request and everything that arrives on the main branch.
+# scripts/check.sh runs most of it on your own machine.
+name: CI
+
+on:
+  pull_request:
+    # The description may state the bench signature, so it matters when somebody
+    # edits it.
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Whoever pushes to a pull request again is not interested in the checks of the
+# previous state. On the main branch every commit is checked.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Not the same as leaving it out: only an explicit bash notices failures
+    # inside of pipes.
+    shell: bash
+
+jobs:
+  check:
+    name: Format, lints and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compiler version
+        id: rust
+        run: |
+          rustc --version
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      # There are no external crates, so all that can be saved is the work on our
+      # own. Cargo goes by dates: it repeats whatever is newer than the last build,
+      # and after a checkout that is every file. So the files that still have the
+      # content from which the cached build was made get an old date.
+      - uses: actions/cache@v6
+        with:
+          path: target
+          key: check-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/**') }}
+          restore-keys: check-${{ steps.rust.outputs.version }}-
+      - name: Tell cargo what has not changed
+        run: |
+          mkdir -p target
+          touch target/sources
+          comm -12 <(sort target/sources) <(git ls-files --stage | sort) |
+            cut -f 2 | xargs --no-run-if-empty --delimiter '\n' touch --date @0
+          git ls-files --stage > target/sources
+
+      # Each of them says something, even if the one before it has failed.
+      - run: scripts/check.sh fmt
+      - run: scripts/check.sh lint
+        if: ${{ !cancelled() }}
+      - run: scripts/check.sh test
+        if: ${{ !cancelled() }}
+
+  oldest-rust:
+    name: Oldest supported Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build with the version that Cargo.toml promises
+        run: |
+          version=$(sed -nE 's/^rust-version = "(.*)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          cargo "+$version" build --workspace --locked
+
+  wasm:
+    name: WebAssembly
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup target add wasm32-unknown-unknown
+      - run: web/build.sh --locked
+      # The native engine checks the moves of the module and its bench signature.
+      # The files are named one by one, because newer versions of node do not
+      # accept a folder. They run one after the other, because some of them watch
+      # the clock.
+      - name: Test in node
+        env:
+          LIMITLESS_BIN: target/release/limitless
+        run: |
+          cargo build --release --locked --package limitless --bin limitless
+          node --version
+          node --test --test-concurrency=1 web/test/*.test.mjs
+
+  # The number of nodes that the engine needs for a fixed set of positions is a
+  # signature of its behaviour. If it is the same before and after a change, both
+  # versions search the same tree, at least to the depth of the bench.
+  bench:
+    name: Bench signature
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the versions to compare
+        id: versions
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          TARGET: ${{ github.event.pull_request && format('{0}^1', github.sha) || github.event.before }}
+        run: |
+          # The base is where the change began. What has happened on the target
+          # branch since then is not the work of this change. For a pull request,
+          # GitHub checks out a merge commit, and its first parent is the target
+          # branch. (`pull_request.base.sha` would be the target branch as it was
+          # when the pull request was opened, even if it was rebased since then.) A
+          # new branch has no state before; take the previous commit then.
+          base=$(git merge-base "$TARGET" "$HEAD" 2> /dev/null ||
+            git rev-parse --quiet --verify "$HEAD^" || true)
+          # Engines are known by what they are made from, so that the engine of the
+          # base has to be built only once.
+          engine() {
+            git rev-parse "$1:crates/limitless" "$1:Cargo.toml" "$1:Cargo.lock" 2> /dev/null |
+              sha256sum | cut -c 1-16
+          }
+          {
+            echo "head=$HEAD"
+            echo "head-engine=$(engine "$HEAD")"
+            if [[ -n $base ]] && before=$(engine "$base"); then
+              echo "base=$base"
+              echo "base-engine=$before"
+            fi
+            echo "rust=$(rustc --version | cut -d ' ' -f 2)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: engines/${{ steps.versions.outputs.head-engine }}
+          key: engine-${{ steps.versions.outputs.rust }}-${{ steps.versions.outputs.head-engine }}
+      - uses: actions/cache@v6
+        if: ${{ steps.versions.outputs.base != '' && steps.versions.outputs.base-engine != steps.versions.outputs.head-engine }}
+        with:
+          path: engines/${{ steps.versions.outputs.base-engine }}
+          key: engine-${{ steps.versions.outputs.rust }}-${{ steps.versions.outputs.base-engine }}
+
+      - name: Build and compare
+        id: bench
+        env:
+          HEAD: ${{ steps.versions.outputs.head }}
+          HEAD_ENGINE: ${{ steps.versions.outputs.head-engine }}
+          BASE: ${{ steps.versions.outputs.base }}
+          BASE_ENGINE: ${{ steps.versions.outputs.base-engine }}
+        run: |
+          build() {
+            if [[ -x engines/$2/limitless ]]; then return; fi
+            git worktree add --quiet --detach "$RUNNER_TEMP/$2" "$1" &&
+              (cd "$RUNNER_TEMP/$2" && cargo build --release --locked --package limitless --bin limitless) &&
+              mkdir -p "engines/$2" &&
+              cp "$RUNNER_TEMP/$2/target/release/limitless" "engines/$2/"
+          }
+          roles=(head)
+          build "$HEAD" "$HEAD_ENGINE"
+          missing='no engine'
+          if [[ -n $BASE ]]; then
+            if build "$BASE" "$BASE_ENGINE"; then
+              roles+=(base)
+            else
+              missing='does not build'
+            fi
+          fi
+
+          # In turns, so that a slow moment of the machine hits both. The fastest
+          # of three runs is the least disturbed one.
+          declare -A nodes speed
+          for _ in 1 2 3; do
+            for role in "${roles[@]}"; do
+              [[ $role == head ]] && engine=$HEAD_ENGINE || engine=$BASE_ENGINE
+              "engines/$engine/limitless" bench > "$role.txt"
+              read -r n _ nps _ < <(tail -n 1 "$role.txt")
+              if [[ $role == head && $n != "${nodes[head]:-$n}" ]]; then
+                echo "::error::The bench is not repeatable: ${nodes[head]} nodes, then $n."
+                exit 1
+              fi
+              nodes[$role]=$n
+              if ((nps > ${speed[$role]:-0})); then speed[$role]=$nps; fi
+            done
+          done
+
+          {
+            echo '### Bench signature'
+            echo
+            echo '| | Commit | Nodes | Speed |'
+            echo '|---|---|--:|--:|'
+            if [[ -n ${nodes[base]:-} ]]; then
+              echo "| Before | ${BASE::10} | ${nodes[base]} | $((speed[base] / 1000)) knps |"
+            else
+              echo "| Before | ${BASE::10} | $missing | |"
+            fi
+            echo "| After | ${HEAD::10} | ${nodes[head]} | $((speed[head] / 1000)) knps |"
+            echo
+            if [[ -z ${nodes[base]:-} ]]; then
+              echo 'There is nothing to compare with.'
+            elif [[ ${nodes[base]} == "${nodes[head]}" ]]; then
+              echo '**Not functional**, as far as the bench can tell.'
+            else
+              echo '**Functional.** The search is different in these variants:'
+              awk 'NF != 2 { next } NR == FNR { before[$1] = $2; next } before[$1] != $2 { print $1 }' \
+                base.txt head.txt | paste -s -d ' '
+            fi
+            echo
+            echo "Line for the commit message: \`Bench: ${nodes[head]}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "nodes=${nodes[head]}" >> "$GITHUB_OUTPUT"
+
+      - name: Compare with what is stated
+        env:
+          HEAD: ${{ steps.versions.outputs.head }}
+          NODES: ${{ steps.bench.outputs.nodes }}
+          DESCRIPTION: ${{ github.event.pull_request.body }}
+        run: |
+          # The last number counts, because the message of a squashed commit repeats
+          # those of its parts.
+          failed=0
+          compare() {
+            stated=$(sed -nE 's/^[^[:alnum:]]*[Bb]ench[^[:alnum:]]+([0-9]+).*/\1/p' | tail -n 1)
+            if [[ -z $stated ]]; then
+              echo "The $1 does not state a signature."
+            elif [[ $stated == "$NODES" ]]; then
+              echo "The $1 states the right signature."
+            else
+              echo "::error::The $1 says 'Bench: $stated', but it is $NODES."
+              failed=1
+            fi
+          }
+          compare 'commit message' < <(git log -1 --format=%B "$HEAD")
+          compare 'description' <<< "$DESCRIPTION"
+          exit "$failed"
