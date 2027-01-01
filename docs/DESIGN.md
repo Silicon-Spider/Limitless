@@ -234,6 +234,8 @@ website's engine interface.
 
 ## Known limits, and ideas not yet tried
 
+Further ideas, with the results of first attempts, are in [IDEAS.md](IDEAS.md).
+
 * **The evaluation overlooks something important early in the game.** In matches
   against Apeiron (see the [README](../README.md#how-strong-is-it)), Limitless lost 370
   of 400 games with equal time. Twelve moves after the opening it believed itself ahead in
