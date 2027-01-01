@@ -47,8 +47,21 @@ Test a change in the working tree against the last commit:
 
 ## How strong is it?
 
-Compared with other engines, nobody knows yet. Compared with itself, in short games
-with a real clock (a few seconds per side, or 50 ms per move for the threads):
+Far from the top. It is clearly weaker than [Apeiron](https://github.com/FirePlank/infinite-chess-engine),
+the engine whose ideas inspired it. Both as native programs, with one thread and 16 MB of
+hash, in the 16 variants of `--variants wide`, against Apeiron 9.2.0 on 1 January 2027:
+
+| Time for Limitless | for Apeiron | Won | Drawn | Lost | Elo |
+|---|---|--:|--:|--:|---|
+| 10 s + 0.1 s | the same | 17 | 13 | 370 | −482 ± 69 |
+| 20 s + 0.2 s | the same | 10 | 2 | 188 | −494 ± 134 |
+| 0.8 s per move | 0.05 s per move | 58 | 14 | 56 | +5 ± 65 |
+
+So it needs about sixteen times as long to keep up. [Why](docs/DESIGN.md#known-limits-and-ideas-not-yet-tried)
+is the best place to start improving it.
+
+Compared with itself, in short games with a real clock (a few seconds per side, or
+50 ms per move for the threads):
 
 | | Elo |
 |---|---|

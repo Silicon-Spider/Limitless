@@ -234,6 +234,16 @@ website's engine interface.
 
 ## Known limits, and ideas not yet tried
 
+* **The evaluation overlooks something important early in the game.** In matches
+  against Apeiron (see the [README](../README.md#how-strong-is-it)), Limitless lost 370
+  of 400 games with equal time. Twelve moves after the opening it believed itself ahead in
+  70% of the games it was going to lose, when Apeiron typically saw itself three pawns
+  ahead already; it agreed about twenty moves later. Searching deeper does not repair
+  that. With sixteen times the time the match was even, and still Apeiron's scores at the
+  same point of a game told more about the result, from a search to depth 8 against
+  Limitless's 13 (though the two may count depth differently). What exactly is overlooked
+  has not been examined. One suspicion is that the weights were fitted to games of
+  Limitless against itself, in which neither side punishes what both overlook.
 * Coordinates beyond 2^59 and positions with more than 60,000 pieces are rejected.
 * Quiet moves of huygens are generated only up to a fixed distance.
 * Exchange evaluation treats huygens and roses that are blocked at first as blocked

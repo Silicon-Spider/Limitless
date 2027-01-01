@@ -40,6 +40,13 @@ found to be copied or translated. The longest common run of tokens is a well-kno
 random number generator (SplitMix64). What the review did find, the order of two
 lists of facts and some overstatements on this page, has been corrected.
 
+After that, on 1 January 2027, Apeiron 9.2.0 (commit `4c5988e`) was built and played
+against Limitless. The adapter for it was written and checked separately, by readers of
+Apeiron's source who did not work on Limitless. Their report covered settings, fairness
+and results, and nothing about how Apeiron works inside. No change to Limitless has come
+from it so far. What DESIGN.md says about the lost games was derived from the recorded
+scores and results alone. Neither Apeiron nor the adapter is part of this repository.
+
 ## Ideas taken from Apeiron
 
 Credit belongs there for having explored this game first. These ideas came from

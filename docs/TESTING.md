@@ -51,6 +51,31 @@ signature; use `--allow-equal` for those. If the signatures differ only for some
 variants, the lab says so: a change to knightriders does not have to be tested in
 Classical, and `--variants` can restrict the test to where it matters.
 
+### Engines by others
+
+The path can lead to any program that speaks the dialogue described in
+[DESIGN.md](DESIGN.md#speaking-to-the-engine): `position icn`, `go` with clocks or a fixed
+time, `info` with depth, score and nodes, `bestmove`. That is how the match against
+Apeiron in the README was played, through a small adapter. The adapter is not in this
+repository, because it is linked with code under the GPL.
+
+```bash
+./target/release/lab match --new worktree --base <path of the adapter> \
+    --variants wide --tc 10+0.1 --max-games 400 --option Hash=16 --option Threads=1
+```
+
+Three things to watch:
+
+* Look at the time per move in the report. At 2+0.02, Apeiron used 14% of its time and
+  Limitless 80%; Limitless came out 90 Elo ahead, which says nothing about strength. From
+  10+0.1 on they used about the same.
+* Engines count and check nodes differently, so equal node limits are not equal terms,
+  and `--node-clock` needs an engine that knows the option.
+* When one side wins nearly everything, more games hardly make the number better. Give
+  one side more time (`--base-tc`) until the match is even, with a fixed time per move so
+  that the clock handling of the engines does not matter. Allow for engines that stop a
+  little late with `--margin 200`.
+
 ## What is measured
 
 **Pairs.** Every opening is played twice with colours reversed. The two games are
