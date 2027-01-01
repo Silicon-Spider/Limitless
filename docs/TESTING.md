@@ -238,21 +238,44 @@ test use the same `--seed`, book and settings, and each plays a fixed number of 
 A shard has no verdict of its own: if it stopped when its own results looked clear,
 it would leave gaps that depend on the results. `merge` goes through all pairs in
 the order of the schedule and finds the verdict that a single machine would have
-found. A part that is void by itself makes the whole test void. To extend a test, play more shards with `--from <pair>`, where the pairs
-before that number have been played already.
+found. A part that is void by itself makes the whole test void. To extend a test, play
+more shards with `--from <pair>`, where the pairs before that number have been played
+already.
 
 `--scale-to-nps 300000` stretches the time control on slow machines and shortens
 it on fast ones, so that all of them search equally deep.
 
+## Tests on GitHub
+
 The workflow *SPRT* (`.github/workflows/sprt.yml`) does all this on GitHub's
-runners; start it from the Actions tab. In a private repository runner minutes are
-limited and billed, and a test with the default settings takes about 800 to 1,200 of
-them on machines with two physical cores, and twice as many on the smaller machines
-that private repositories get: 6,400 to 10,500 games of 12 seconds, one per core at a
-time, and waves that have begun are played to the end. If a machine breaks down, the
-test is void at first; *Re-run failed jobs* lets it continue where it was and repairs
-the result. That is no second chance for an engine that has crashed. *Re-run all jobs*
-is refused, because GitHub deletes the games then, and a repetition would be one.
+machines, so that your own stays free:
+
+1. Push the change to a branch.
+2. Open the Actions tab, choose *SPRT* and then *Run workflow*. Enter the branch as `new`;
+   `base` is `main` unless you say otherwise. Say in a word what is tested.
+3. The verdict stands in the summary of the run, which is green only if the test has
+   passed. The summary also has the report and the line for the ledger. The games are
+   in the artifact `merged`.
+
+Runner minutes are limited in a private repository (2,000 a month on the free plan),
+so the defaults are frugal. These are
+estimates for the machines that private repositories get, one game at a time on each:
+
+| Test | Settings | Minutes per wave | Games until the test gives up |
+|---|---|--:|--:|
+| A new idea (default) | | 35 | 6,400 |
+| The same, early on, for big steps | `bounds` 0,20 | 35 | 6,400 |
+| With a real clock | `tc` 4+0.04, `games` 100 | 90 to 130 | 3,200 |
+
+A wave that has begun is played to the end, and a good idea passes after one or two. With
+`nodes=3000` a test does not notice that a change costs speed; compare the knps of both
+engines in the report, and repeat what matters with a real clock. In a public repository
+minutes are free, and there `shards` can be 16.
+
+If a machine breaks down, the test is void at first; *Re-run failed jobs* lets it
+continue where it was and repairs the result. That is no second chance for an engine that
+has crashed. *Re-run all jobs* is refused, because GitHub deletes the games then, and a
+repetition would be one.
 
 ## Tuning
 
