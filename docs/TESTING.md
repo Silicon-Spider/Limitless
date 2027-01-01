@@ -260,17 +260,20 @@ machines, so that your own stays free:
    this shows there, too.
 
 Runner minutes are limited in a private repository (2,000 a month on the free plan),
-so the defaults are frugal. These are
-estimates for the machines that private repositories get, one game at a time on each:
+so the defaults are frugal: four machines play 200 games each, then all games so far are
+judged, and if nothing is decided the next wave begins. From two tests on 1 January 2027,
+with one game at a time per machine:
 
-| Test | Settings | Minutes per wave | Games until the test gives up |
-|---|---|--:|--:|
-| A new idea (default) | | 35 | 6,400 |
-| The same, early on, for big steps | `bounds` 0,20 | 35 | 6,400 |
-| With a real clock | `tc` 4+0.04, `games` 100 | 90 to 130 | 3,200 |
+| | Settings | Per game | Minutes per wave | At most |
+|---|---|--:|--:|--:|
+| Any new idea | the defaults | 1 s | 20 | 170 minutes, 6,400 games |
+| With a real clock | `tc` 4+0.04, `games` 100 | 11 s | 80 | 650 minutes, 3,200 games |
 
-A wave that has begun is played to the end, and a good idea passes after one or two. With
-`nodes=3000` a test does not notice that a change costs speed; compare the knps of both
+On average, a change worth 40 Elo passes after one or two waves, one worth 10 to 20
+takes two to seven, and a worthless one nearly all eight. As long as big steps are
+possible, `bounds` 0,20 saves time: a worthless idea is usually out after two or three.
+
+With `nodes=3000` a test does not notice that a change costs speed. Compare the knps of both
 engines in the report, and repeat what matters with a real clock. In a public repository
 minutes are free, and there `shards` can be 16.
 
