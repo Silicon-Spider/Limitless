@@ -28,22 +28,17 @@
 #   finished are not played again. "Re-run all jobs" would begin from scratch,
 #   because GitHub deletes the artifacts of the run then, so `prepare` refuses it.
 name: SPRT
-run-name: ${{ inputs.description || format('{0} against {1}', inputs.new, inputs.base) }}
+run-name: ${{ inputs.description || format('{0} against {1}', inputs.new || github.ref_name, inputs.base) }}
 
 on:
-  # Only until this file is on the main branch: GitHub lets nobody start a workflow
-  # that it has not seen run. All jobs are skipped.
-  push:
-    branches: [claude/optimistic-feynman-kfrqr8]
   workflow_dispatch:
     inputs:
       description:
         description: What is tested
         type: string
       new:
-        description: The engine to test (a branch, tag, commit or pull/<number>/head)
+        description: The engine to test (a branch, tag, commit or pull/<number>/head). Without one, the branch chosen above
         type: string
-        required: true
       base:
         description: The engine to compare it with
         type: string
@@ -115,7 +110,6 @@ env:
 # newer one does not start on an older one.
 jobs:
   prepare:
-    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -172,7 +166,7 @@ jobs:
         id: revisions
         if: ${{ !steps.earlier.outputs.exists }}
         env:
-          NEW: ${{ inputs.new }}
+          NEW: ${{ inputs.new || github.ref_name }}
           BASE: ${{ inputs.base }}
         run: |
           find_commit() {

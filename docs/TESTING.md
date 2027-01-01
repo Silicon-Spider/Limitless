@@ -251,11 +251,13 @@ The workflow *SPRT* (`.github/workflows/sprt.yml`) does all this on GitHub's
 machines, so that your own stays free:
 
 1. Push the change to a branch.
-2. Open the Actions tab, choose *SPRT* and then *Run workflow*. Enter the branch as `new`;
-   `base` is `main` unless you say otherwise. Say in a word what is tested.
-3. The verdict stands in the summary of the run, which is green only if the test has
-   passed. The summary also has the report and the line for the ledger. The games are
-   in the artifact `merged`.
+2. Open the Actions tab, choose *SPRT* and then *Run workflow*. Choose the branch at the
+   top and say in a few words what is tested. Everything else can stay as it is: the
+   branch plays against `main`.
+3. The verdict stands in the summary of the run, with the report and the line for the
+   ledger. The games are in the artifact `merged`. The run is green only if the test has
+   passed; red can also mean *fail* or *inconclusive*. If the branch has a pull request,
+   this shows there, too.
 
 Runner minutes are limited in a private repository (2,000 a month on the free plan),
 so the defaults are frugal. These are
