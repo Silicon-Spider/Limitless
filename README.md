@@ -77,6 +77,7 @@ Compared with itself, in short games with a real clock (a few seconds per side, 
 |---|---|
 | [docs/TESTING.md](docs/TESTING.md) | How to test and tune: SPRT, factor matches, SPSA, fitting weights |
 | [docs/DESIGN.md](docs/DESIGN.md) | How the engine works |
+| [docs/IDEAS.md](docs/IDEAS.md) | Ideas to try next, and what has been tried |
 | [web/README.md](web/README.md) | The browser version, and how to plug it into the website |
 | [docs/PROVENANCE.md](docs/PROVENANCE.md) | Where the ideas come from, and why no foreign code is in here |
 
